@@ -7,6 +7,7 @@ import type { AppUser } from "../../lib/auth";
 import type { CatalogProduct } from "../../lib/catalog";
 import type { ManagedCategory } from "../../lib/categories";
 import { countryName } from "../../lib/locations";
+import { DEFAULT_ADMIN_ORDER_LIMIT, MAX_ADMIN_ORDER_LIMIT, isFulfillableOrder, matchesOrderFilter, parseAdminOrderLimit, type OrderFilter } from "../../lib/admin-order-filters";
 import type { StorefrontSettings } from "../../lib/storefront-settings";
 import { SHIPPING_ZONES, type PincodeRule, type ShippingRateCard, type ShippingZone } from "../../lib/shipping-types";
 
@@ -46,7 +47,6 @@ type OrderItem = {
   items: Array<{ productName: string; size: string; quantity: number }>;
 };
 
-type OrderFilter = "to_pack" | "processing" | "shipped" | "delivered" | "all_active" | "payment_review";
 type CategoryEdit = Pick<ManagedCategory, "name" | "deliveryEstimate">;
 
 type CouponItem = {
@@ -175,10 +175,6 @@ function rupees(value: number) {
 function shortDate(value: string | null) {
   if (!value) return "Recently";
   return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" }).format(new Date(value));
-}
-
-function isFulfillableOrder(order: Pick<OrderItem, "paymentStatus" | "status">) {
-  return order.paymentStatus === "captured" && ["paid", "processing", "shipped", "delivered"].includes(order.status);
 }
 
 function deliveryAddress(order: OrderItem) {
@@ -357,6 +353,9 @@ export default function AdminDashboard({
   const [busy, setBusy] = useState(false);
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("to_pack");
   const [orderSearch, setOrderSearch] = useState("");
+  const [orderLimit, setOrderLimit] = useState(DEFAULT_ADMIN_ORDER_LIMIT);
+  const [orderLimitInput, setOrderLimitInput] = useState(String(DEFAULT_ADMIN_ORDER_LIMIT));
+  const [exportScope, setExportScope] = useState<"all" | "filtered" | null>(null);
   const [activityCategoryFilter, setActivityCategoryFilter] = useState<ActivityCategory>("all");
   const [activitySeverityFilter, setActivitySeverityFilter] = useState<"all" | SystemEvent["severity"]>("all");
   const [activitySearch, setActivitySearch] = useState("");
@@ -403,17 +402,7 @@ export default function AdminDashboard({
     payment_review: orders.filter((order) => !isFulfillableOrder(order)).length,
   };
   const normalizedOrderSearch = orderSearch.trim().toLowerCase();
-  const visibleOrders = orders.filter((order) => {
-    const matchesFilter = orderFilter === "all_active" ? isFulfillableOrder(order) && order.status !== "delivered"
-      : orderFilter === "payment_review" ? !isFulfillableOrder(order)
-        : orderFilter === "to_pack" ? isFulfillableOrder(order) && order.status === "paid"
-          : orderFilter === "processing" ? isFulfillableOrder(order) && order.status === "processing"
-            : orderFilter === "shipped" ? isFulfillableOrder(order) && order.status === "shipped"
-              : isFulfillableOrder(order) && order.status === "delivered";
-    if (!matchesFilter) return false;
-    if (!normalizedOrderSearch) return true;
-    return [order.orderNumber, order.customerName, order.phone, order.email, order.city, order.state, order.postalCode, ...order.items.map((item) => item.productName)].join(" ").toLowerCase().includes(normalizedOrderSearch);
-  });
+  const visibleOrders = orders.filter((order) => matchesOrderFilter(order, orderFilter, normalizedOrderSearch));
   const normalizedActivitySearch = activitySearch.trim().toLowerCase();
   const visibleActivities = initialEvents.filter((event) => {
     if (activityCategoryFilter !== "all" && activityCategory(event) !== activityCategoryFilter) return false;
@@ -445,7 +434,7 @@ export default function AdminDashboard({
           const incoming = new Map(result.orders!.map((order) => [order.id, order]));
           const merged = current.map((order) => incoming.has(order.id) ? incoming.get(order.id)! : order);
           const known = new Set(current.map((order) => order.id));
-          return [...result.orders!.filter((order) => !known.has(order.id)), ...merged];
+          return [...result.orders!.filter((order) => !known.has(order.id)), ...merged].slice(0, orderLimit);
         });
       } catch {
         // The initial server-rendered order state remains usable if polling is unavailable.
@@ -453,7 +442,7 @@ export default function AdminDashboard({
     }
     const interval = window.setInterval(refreshOrders, 30_000);
     return () => { active = false; window.clearInterval(interval); };
-  }, [tab]);
+  }, [tab, orderLimit]);
 
   useEffect(() => {
     if (!notificationsOpen) return;
@@ -896,6 +885,61 @@ export default function AdminDashboard({
     setOrders((current) => current.map((order) => order.id === id ? { ...order, ...patch } : order));
   }
 
+  async function loadOrders() {
+    const limit = parseAdminOrderLimit(orderLimitInput);
+    if (limit === null) {
+      setNotice(`Enter an order limit between 1 and ${MAX_ADMIN_ORDER_LIMIT}.`);
+      return;
+    }
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch(`/api/admin/orders?limit=${limit}`, { cache: "no-store" });
+      const result = await response.json().catch(() => ({})) as { error?: string; orders?: OrderItem[] };
+      if (!response.ok || !Array.isArray(result.orders)) {
+        setNotice(result.error || "Could not load orders. Please try again.");
+        return;
+      }
+      setOrders(result.orders);
+      setOrderLimit(limit);
+      setOrderLimitInput(String(limit));
+    } catch {
+      setNotice("Could not load orders. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadOrders(scope: "all" | "filtered") {
+    setExportScope(scope);
+    setNotice("");
+    try {
+      const response = await fetch("/api/admin/orders/export", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scope, filter: orderFilter, search: orderSearch }),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        setNotice(result.error || "Could not download orders. Please try again.");
+        return;
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `orders-${scope}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setNotice("Could not download orders. Check your connection and try again.");
+    } finally {
+      setExportScope(null);
+    }
+  }
+
   async function saveOrder(order: OrderItem, status = order.status, successMessage = "Order updated.") {
     setBusy(true);
     setNotice("");
@@ -1086,7 +1130,7 @@ export default function AdminDashboard({
         {notice && <div className={`admin-notice${Object.keys(productErrors).length ? " error" : ""}`} role={Object.keys(productErrors).length ? "alert" : "status"}>{notice}<button onClick={() => setNotice("")}>×</button></div>}
 
         {tab === "overview" && <div className="admin-overview">
-          <div className="metric-grid"><article><span>Products</span><strong>{products.length}</strong><small>{products.filter((item) => item.status === "active").length} live</small></article><article><span>Units in stock</span><strong>{totalStock}</strong><small>Across every size</small></article><article><span>Shipping setup</span><strong>{productsMissingShippingWeight}</strong><small>{productsMissingShippingWeight ? "live product(s) need packed weight" : "Every live product is weighted"}</small></article><article><span>Captured revenue</span><strong>{rupees(revenue)}</strong><small>{paidOrders.length} paid orders</small></article></div>
+          <div className="metric-grid"><article><span>Products</span><strong>{products.length}</strong><small>{products.filter((item) => item.status === "active").length} live</small></article><article><span>Units in stock</span><strong>{totalStock}</strong><small>Across every size</small></article><article><span>Shipping setup</span><strong>{productsMissingShippingWeight}</strong><small>{productsMissingShippingWeight ? "live product(s) need packed weight" : "Every live product is weighted"}</small></article><article><span>Captured revenue</span><strong>{rupees(revenue)}</strong><small>{paidOrders.length} loaded paid orders</small></article></div>
           <div className="admin-two-col"><article className="admin-card"><div className="admin-card-heading"><div><p className="kicker">Inventory</p><h2>What needs attention</h2></div><button onClick={() => changeTab("products")}>Manage →</button></div>{products.map((product) => { const stock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0); return <button type="button" className="attention-row" key={product.id} onClick={() => openProduct(product.id)}><img src={product.images[0]} alt="" loading="lazy" decoding="async" /><div><strong>{product.name}</strong><span>{product.status} · {stock} units</span></div><span className={stock < LOW_STOCK_THRESHOLD ? "low" : "good"}>{stock < LOW_STOCK_THRESHOLD ? "Low stock" : "Healthy"}</span></button>; })}</article>
           <article className="admin-card"><div className="admin-card-heading"><div><p className="kicker">Workflow</p><h2>Instagram → Store</h2></div></div><div className="workflow-steps"><div className="done"><span>1</span><div><strong>Post on Instagram</strong><small>Keep creating as usual</small></div></div><div><span>2</span><div><strong>Sync to review queue</strong><small>Photos and captions arrive as pending</small></div></div><div><span>3</span><div><strong>Add selling details</strong><small>Set price, sizes and stock, then publish</small></div></div></div><button className="button button-outline" onClick={() => changeTab("instagram")}>Open Instagram queue</button></article></div>
         </div>}
@@ -1238,6 +1282,17 @@ export default function AdminDashboard({
           <section className="orders-workspace-intro">
             <div><p className="kicker">Fulfilment workspace</p><h2>Prepare paid orders without the clutter.</h2><p>Only payments confirmed as captured can enter packing or shipping. Payment attempts and refunds stay separate in Payment review.</p></div>
             <label className="orders-search"><span>Find an order</span><input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Order number, customer, phone, PIN or item" /></label>
+            <div className="order-list-controls">
+              <form className="order-limit-form" onSubmit={(event) => { event.preventDefault(); void loadOrders(); }}>
+                <label><span>Latest orders to load (1–{MAX_ADMIN_ORDER_LIMIT})</span><input type="number" min="1" max={MAX_ADMIN_ORDER_LIMIT} step="1" required value={orderLimitInput} onChange={(event) => setOrderLimitInput(event.target.value)} disabled={busy} /></label>
+                <button type="submit" className="button button-outline" disabled={busy}>Apply</button>
+              </form>
+              <div className="order-export-buttons">
+                <button type="button" className="button button-outline" onClick={() => void downloadOrders("filtered")} disabled={busy || exportScope !== null}>{exportScope === "filtered" ? "Downloading…" : "Download filtered CSV"}</button>
+                <button type="button" className="button button-outline" onClick={() => void downloadOrders("all")} disabled={busy || exportScope !== null}>{exportScope === "all" ? "Downloading…" : "Download all CSV"}</button>
+              </div>
+              <small>Showing {orders.length} of the latest {orderLimit} orders. Filters and search apply to loaded orders; CSV downloads include all matching stored orders. The limit resets on reload.</small>
+            </div>
             <div className="order-filter-tabs" role="group" aria-label="Order filters">
               {([
                 ["to_pack", "To pack"],

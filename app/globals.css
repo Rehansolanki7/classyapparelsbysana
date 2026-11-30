@@ -1556,6 +1556,13 @@ footer a:hover, footer button:hover { color: white; }
 .orders-search span, .order-fulfilment-actions label > span { color: var(--ink-soft); font-size: 8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .orders-search input { width: 100%; min-height: 45px; border: 1px solid var(--line); padding: 0 13px; background: white; color: var(--ink); font: 15px var(--serif); outline: 0; }
 .orders-search input:focus, .order-fulfilment-actions input:focus { border-color: var(--aqua-deep); box-shadow: 0 0 0 3px rgba(93,151,152,.13); }
+.order-list-controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.order-limit-form, .order-export-buttons { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.order-limit-form label { display: grid; gap: 7px; }
+.order-limit-form label span { color: var(--ink-soft); font-size: 8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.order-limit-form input { width: 110px; min-height: 40px; border: 1px solid var(--line); padding: 0 10px; background: white; color: var(--ink); font: 15px var(--serif); }
+.order-list-controls .button { min-height: 40px; padding: 8px 12px; }
+.order-list-controls > small { flex-basis: 100%; color: var(--ink-soft); font-size: 11px; line-height: 1.5; }
 .order-filter-tabs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 7px; padding-top: 2px; }
 .order-filter-tabs button { display: flex; align-items: center; gap: 7px; min-height: 36px; border: 1px solid #b7cfca; padding: 7px 10px; background: rgba(255,255,255,.52); color: var(--ink); cursor: pointer; font: 700 8px var(--sans); letter-spacing: .065em; text-transform: uppercase; }
 .order-filter-tabs button:hover, .order-filter-tabs button.active { border-color: var(--ink); background: var(--ink); color: white; }

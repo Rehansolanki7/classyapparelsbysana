@@ -82,6 +82,12 @@ Before enabling live payments:
 5. Confirm administrator and customer notification emails.
 6. Switch to live credentials only after the complete test flow succeeds.
 
+## Admin orders
+
+The Orders page loads the latest 250 records by default. Change the limit to between 1 and 5,000 for the current page session; it resets on reload. The filters and search on the page apply only to loaded records.
+
+Use **Download filtered CSV** to export all stored records matching the selected filter and search, or **Download all CSV** for all stored orders, including payment attempts and refunds. Downloads are not limited by the on-screen setting. Each order has one row with customer, delivery, payment and fulfilment details; its Items column includes each product's size, quantity, unit price and line total. Item prices are before any order-level discount. CSV files can be opened in Excel and contain customer and order information, so keep them private.
+
 ## Verification commands
 
 ```sh

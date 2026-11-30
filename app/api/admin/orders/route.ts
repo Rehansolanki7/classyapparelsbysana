@@ -1,7 +1,9 @@
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getDb } from "../../../../db";
-import { orderItems, orders } from "../../../../db/schema";
+import { orders } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
+import { getAdminOrdersPage } from "../../../../lib/admin-order-data";
+import { parseAdminOrderLimit } from "../../../../lib/admin-order-filters";
 import { sendPaidOrderNotifications } from "../../../../lib/order-notifications";
 import { cancelPendingOrderAndRelease, finalizeCapturedOrder, restoreOrderStockOnce } from "../../../../lib/orders";
 import { recordEvent } from "../../../../lib/logging";
@@ -27,14 +29,10 @@ function clean(value: string | undefined | null, max: number) {
 export async function GET(request: Request) {
   const rejected = await rejectUnlessAdmin(request);
   if (rejected) return rejected;
-  const db = getDb();
-  const orderRows = await db.select().from(orders).orderBy(desc(orders.createdAt)).limit(100);
-  const itemRows = orderRows.length
-    ? await db.select({ orderId: orderItems.orderId, productName: orderItems.productName, size: orderItems.size, quantity: orderItems.quantity }).from(orderItems).where(inArray(orderItems.orderId, orderRows.map((order) => order.id)))
-    : [];
-  const itemsByOrder = new Map<string, Array<{ productName: string; size: string; quantity: number }>>();
-  for (const item of itemRows) itemsByOrder.set(item.orderId, [...(itemsByOrder.get(item.orderId) ?? []), { productName: item.productName, size: item.size, quantity: item.quantity }]);
-  return Response.json({ orders: orderRows.map((order) => ({ ...order, items: itemsByOrder.get(order.id) ?? [] })) });
+  const rawLimit = new URL(request.url).searchParams.get("limit");
+  const limit = rawLimit === null ? 100 : parseAdminOrderLimit(rawLimit);
+  if (limit === null) return Response.json({ error: "Order limit must be between 1 and 5000." }, { status: 400 });
+  return Response.json({ orders: await getAdminOrdersPage(limit) }, { headers: { "cache-control": "private, no-store" } });
 }
 
 export async function PATCH(request: Request) {

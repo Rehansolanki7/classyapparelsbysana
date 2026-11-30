@@ -10,6 +10,7 @@ import { orderNotificationsConfigured } from "../../lib/integrations";
 import { uploadUrl } from "../../lib/uploads";
 import { getStorefrontSettings } from "../../lib/storefront-settings";
 import { getShippingConfiguration } from "../../lib/shipping";
+import { DEFAULT_ADMIN_ORDER_LIMIT } from "../../lib/admin-order-filters";
 import AdminDashboard from "./admin-dashboard";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ export default async function AdminPage() {
     const db = getDb();
     const [importRows, orderRows, couponRows, eventRows] = await Promise.all([
       db.select().from(instagramImports).orderBy(asc(instagramImports.createdAt)).limit(100),
-      db.select().from(orders).orderBy(desc(orders.createdAt)).limit(250),
+      db.select().from(orders).orderBy(desc(orders.createdAt), desc(orders.id)).limit(DEFAULT_ADMIN_ORDER_LIMIT),
       db.select().from(coupons).orderBy(desc(coupons.createdAt)).limit(200),
       db.select().from(systemEvents).orderBy(desc(systemEvents.createdAt)).limit(200),
     ]);

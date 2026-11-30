@@ -46,11 +46,13 @@ test("admin product rows open the selected product editor", async () => {
 });
 
 test("admin refreshes orders while the overview is open", async () => {
-  const [dashboard, ordersRoute] = await Promise.all([
+  const [dashboard, ordersRoute, orderData] = await Promise.all([
     readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/api/admin/orders/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/admin-order-data.ts", import.meta.url), "utf8"),
   ]);
   assert.match(dashboard, /setInterval\(refreshOrders, 30_000\)/);
-  assert.match(ordersRoute, /orderItems/);
-  assert.match(ordersRoute, /itemsByOrder/);
+  assert.match(ordersRoute, /getAdminOrdersPage/);
+  assert.match(orderData, /orderItems/);
+  assert.match(orderData, /itemsByOrder/);
 });
