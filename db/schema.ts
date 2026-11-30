@@ -107,6 +107,7 @@ export const categories = mysqlTable("categories", {
   sortOrder: int("sort_order").notNull().default(0),
   active: boolean("active").notNull().default(true),
   showOnHomepage: boolean("show_on_homepage").notNull().default(true),
+  deliveryEstimate: varchar("delivery_estimate", { length: 120 }).notNull().default(""),
   createdAt,
   updatedAt,
 }, (table) => [

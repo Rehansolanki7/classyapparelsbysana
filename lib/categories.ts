@@ -9,6 +9,7 @@ export type ManagedCategory = {
   sortOrder: number;
   active: boolean;
   showOnHomepage: boolean;
+  deliveryEstimate: string;
 };
 
 export const FALLBACK_CATEGORY: ManagedCategory = {
@@ -18,6 +19,7 @@ export const FALLBACK_CATEGORY: ManagedCategory = {
   sortOrder: 0,
   active: true,
   showOnHomepage: true,
+  deliveryEstimate: "",
 };
 
 export function categorySlug(value: string) {

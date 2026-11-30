@@ -47,6 +47,7 @@ type OrderItem = {
 };
 
 type OrderFilter = "to_pack" | "processing" | "shipped" | "delivered" | "all_active" | "payment_review";
+type CategoryEdit = Pick<ManagedCategory, "name" | "deliveryEstimate">;
 
 type CouponItem = {
   id: string;
@@ -338,8 +339,9 @@ export default function AdminDashboard({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [products, setProducts] = useState(initialProducts);
   const [categories, setCategories] = useState(initialCategories);
-  const [categoryEdits, setCategoryEdits] = useState<Record<string, string>>({});
+  const [categoryEdits, setCategoryEdits] = useState<Record<string, CategoryEdit>>({});
   const [newCategoryName, setNewCategoryName] = useState("");
+  const [newCategoryDeliveryEstimate, setNewCategoryDeliveryEstimate] = useState("");
   const [newCategoryShowOnHomepage, setNewCategoryShowOnHomepage] = useState(true);
   const [imports, setImports] = useState(initialImports);
   const [orders, setOrders] = useState(initialOrders);
@@ -380,7 +382,7 @@ export default function AdminDashboard({
   const couponDirty = selectedCoupon
     ? JSON.stringify(couponDraft) !== JSON.stringify(couponToDraft(selectedCoupon))
     : Boolean(couponDraft.code || couponDraft.value !== 10 || couponDraft.minOrder || couponDraft.maxDiscount !== "" || couponDraft.startsAt || couponDraft.endsAt || couponDraft.usageLimit !== "" || !couponDraft.active);
-  const categoryDirty = Boolean(newCategoryName.trim() || Object.keys(categoryEdits).length);
+  const categoryDirty = Boolean(newCategoryName.trim() || newCategoryDeliveryEstimate.trim() || Object.keys(categoryEdits).length);
   const hasUnsavedChanges = productDirty || couponDirty || categoryDirty;
   const selectedCouponStatus = selectedCoupon ? couponAvailability(selectedCoupon) : null;
   const activeProducts = products.filter((product) => product.status === "active");
@@ -629,8 +631,16 @@ export default function AdminDashboard({
     setNotice("");
   }
 
-  function updateCategoryName(id: string, name: string) {
-    setCategoryEdits((current) => ({ ...current, [id]: name }));
+  function updateCategoryField(id: string, field: keyof CategoryEdit, value: string) {
+    const category = categories.find((item) => item.id === id);
+    if (!category) return;
+    setCategoryEdits((current) => {
+      const next = { ...current };
+      const edit = { ...(current[id] ?? { name: category.name, deliveryEstimate: category.deliveryEstimate }), [field]: value };
+      if (edit.name === category.name && edit.deliveryEstimate === category.deliveryEstimate) delete next[id];
+      else next[id] = edit;
+      return next;
+    });
   }
 
   async function createCategory(event: React.FormEvent) {
@@ -640,12 +650,13 @@ export default function AdminDashboard({
     setBusy(true);
     setNotice("");
     try {
-      const response = await fetch("/api/admin/categories", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, showOnHomepage: newCategoryShowOnHomepage }) });
+      const response = await fetch("/api/admin/categories", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, deliveryEstimate: newCategoryDeliveryEstimate, showOnHomepage: newCategoryShowOnHomepage }) });
       const result = await response.json().catch(() => ({})) as { category?: ManagedCategory; error?: string };
       if (!response.ok || !result.category) setNotice(result.error || "Could not create that category.");
       else {
         setCategories((current) => [...current, result.category!]);
         setNewCategoryName("");
+        setNewCategoryDeliveryEstimate("");
         setNewCategoryShowOnHomepage(true);
         setNotice(`${result.category.name} is ready to use on products.`);
       }
@@ -656,22 +667,24 @@ export default function AdminDashboard({
   }
 
   async function saveCategory(category: ManagedCategory) {
-    const name = (categoryEdits[category.id] ?? category.name).trim();
-    if (!name || name === category.name) {
+    const edits = categoryEdits[category.id];
+    const name = (edits?.name ?? category.name).trim();
+    const deliveryEstimate = (edits?.deliveryEstimate ?? category.deliveryEstimate).trim();
+    if (!name || (name === category.name && deliveryEstimate === category.deliveryEstimate)) {
       setCategoryEdits((current) => { const next = { ...current }; delete next[category.id]; return next; });
       return;
     }
     setBusy(true);
     setNotice("");
     try {
-      const response = await fetch("/api/admin/categories", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: category.id, name }) });
+      const response = await fetch("/api/admin/categories", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: category.id, name, deliveryEstimate }) });
       const result = await response.json().catch(() => ({})) as { category?: ManagedCategory; error?: string };
       if (!response.ok || !result.category) setNotice(result.error || "Could not save that category.");
       else {
         setCategories((current) => current.map((item) => item.id === category.id ? result.category! : item));
         setCategoryEdits((current) => { const next = { ...current }; delete next[category.id]; return next; });
-        setProducts((current) => current.map((product) => product.categoryId === category.id ? { ...product, category: result.category!.name, categorySlug: result.category!.slug } : product));
-        setDraft((current) => current?.categoryId === category.id ? { ...current, category: result.category!.name, categorySlug: result.category!.slug } : current);
+        setProducts((current) => current.map((product) => product.categoryId === category.id ? { ...product, category: result.category!.name, categorySlug: result.category!.slug, deliveryEstimate: result.category!.deliveryEstimate } : product));
+        setDraft((current) => current?.categoryId === category.id ? { ...current, category: result.category!.name, categorySlug: result.category!.slug, deliveryEstimate: result.category!.deliveryEstimate } : current);
         setNotice("Category saved.");
       }
     } catch {
@@ -1160,7 +1173,7 @@ export default function AdminDashboard({
               </label>
               <label className={productErrors.categoryId ? "field-invalid" : ""}>
                 <span>Product category</span>
-                <select value={draft.categoryId ?? ""} onChange={(event) => updateProduct("categoryId", (product) => { const category = categories.find((item) => item.id === event.target.value); return { ...product, categoryId: category?.id ?? null, category: category?.name ?? "", categorySlug: category?.slug ?? "" }; })} aria-invalid={Boolean(productErrors.categoryId)} aria-describedby={productErrors.categoryId ? "product-category-error" : "product-category-help"}>
+                <select value={draft.categoryId ?? ""} onChange={(event) => updateProduct("categoryId", (product) => { const category = categories.find((item) => item.id === event.target.value); return { ...product, categoryId: category?.id ?? null, category: category?.name ?? "", categorySlug: category?.slug ?? "", deliveryEstimate: category?.deliveryEstimate ?? "" }; })} aria-invalid={Boolean(productErrors.categoryId)} aria-describedby={productErrors.categoryId ? "product-category-error" : "product-category-help"}>
                   <option value="">Choose before publishing</option>
                   {categories.filter((category) => category.active || category.id === draft.categoryId).map((category) => <option value={category.id} key={category.id}>{category.name}{category.active ? "" : " · archived"}</option>)}
                 </select>
@@ -1199,18 +1212,21 @@ export default function AdminDashboard({
         {tab === "categories" && <div className="categories-admin">
           <section className="category-admin-intro">
             <div><p className="kicker">Shop discovery</p><h2>Arrange the shop your way.</h2><p>Create the few collections customers should see first. A live product needs one active category before it can be published.</p></div>
-            <form className="category-create-form" onSubmit={createCategory}><label><span>New category</span><input value={newCategoryName} onChange={(event) => setNewCategoryName(event.target.value)} maxLength={80} placeholder="e.g. Pakistani suits" /></label><label className="feature-toggle"><input type="checkbox" checked={newCategoryShowOnHomepage} onChange={(event) => setNewCategoryShowOnHomepage(event.target.checked)} /><span>Show on homepage</span></label><button className="button button-dark" disabled={busy || !newCategoryName.trim()}>{busy ? "Saving…" : "Add category"}</button></form>
+            <form className="category-create-form" onSubmit={createCategory}><label><span>New category</span><input value={newCategoryName} onChange={(event) => setNewCategoryName(event.target.value)} maxLength={80} placeholder="e.g. Pakistani suits" /></label><label><span>Delivery estimate (optional)</span><input value={newCategoryDeliveryEstimate} onChange={(event) => setNewCategoryDeliveryEstimate(event.target.value)} maxLength={120} placeholder="e.g. 1–2 weeks" /></label><label className="feature-toggle"><input type="checkbox" checked={newCategoryShowOnHomepage} onChange={(event) => setNewCategoryShowOnHomepage(event.target.checked)} /><span>Show on homepage</span></label><button className="button button-dark" disabled={busy || !newCategoryName.trim()}>{busy ? "Saving…" : "Add category"}</button></form>
           </section>
           <section className="category-admin-list" aria-label="Product categories">
             {!categories.length ? <div className="admin-empty"><span>◌</span><h2>Your first collection starts here.</h2><p>Add a category, then choose it while editing a product.</p></div> : categories.map((category, index) => {
               const productCount = products.filter((product) => product.categoryId === category.id).length;
               const liveProductCount = products.filter((product) => product.categoryId === category.id && product.status === "active").length;
-              const editedName = categoryEdits[category.id] ?? category.name;
+              const edits = categoryEdits[category.id];
+              const editedName = edits?.name ?? category.name;
+              const editedDeliveryEstimate = edits?.deliveryEstimate ?? category.deliveryEstimate;
               return <article key={category.id} className={category.active ? "" : "archived"}>
                 <div className="category-order"><button type="button" onClick={() => moveCategory(index, -1)} disabled={busy || index === 0} aria-label={`Move ${category.name} earlier`}>↑</button><button type="button" onClick={() => moveCategory(index, 1)} disabled={busy || index === categories.length - 1} aria-label={`Move ${category.name} later`}>↓</button></div>
-                <label><span>Category name</span><input value={editedName} onChange={(event) => updateCategoryName(category.id, event.target.value)} maxLength={80} /></label>
+                <label><span>Category name</span><input value={editedName} onChange={(event) => updateCategoryField(category.id, "name", event.target.value)} maxLength={80} /></label>
+                <label><span>Delivery estimate (optional)</span><input value={editedDeliveryEstimate} onChange={(event) => updateCategoryField(category.id, "deliveryEstimate", event.target.value)} maxLength={120} placeholder="e.g. 1–2 weeks" /></label>
                 <div className="category-meta"><strong>{productCount} product{productCount === 1 ? "" : "s"}</strong><small>{liveProductCount} live · /shop?category={category.slug}</small></div>
-                <div className="category-actions"><label className="feature-toggle"><input type="checkbox" checked={category.showOnHomepage} onChange={(event) => setCategoryHomepage(category, event.target.checked)} disabled={busy || !category.active} /><span>Show on homepage</span></label><button type="button" className="button button-outline" onClick={() => saveCategory(category)} disabled={busy || editedName.trim() === category.name}>Save</button><button type="button" className="text-link" onClick={() => setCategoryActive(category, !category.active)} disabled={busy}>{category.active ? "Archive" : "Restore"}</button></div>
+                <div className="category-actions"><label className="feature-toggle"><input type="checkbox" checked={category.showOnHomepage} onChange={(event) => setCategoryHomepage(category, event.target.checked)} disabled={busy || !category.active} /><span>Show on homepage</span></label><button type="button" className="button button-outline" onClick={() => saveCategory(category)} disabled={busy || (editedName.trim() === category.name && editedDeliveryEstimate.trim() === category.deliveryEstimate)}>Save</button><button type="button" className="text-link" onClick={() => setCategoryActive(category, !category.active)} disabled={busy}>{category.active ? "Archive" : "Restore"}</button></div>
               </article>;
             })}
           </section>

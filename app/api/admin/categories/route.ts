@@ -9,6 +9,7 @@ type CategoryPayload = {
   name?: string;
   active?: boolean;
   showOnHomepage?: boolean;
+  deliveryEstimate?: string;
   action?: "reorder";
   orderedIds?: string[];
 };
@@ -16,6 +17,10 @@ type CategoryPayload = {
 function cleanName(value: unknown) {
   if (typeof value !== "string") return "";
   return value.trim().replace(/\s+/g, " ").slice(0, 80);
+}
+
+function cleanDeliveryEstimate(value: string) {
+  return value.trim().replace(/\s+/g, " ").slice(0, 120);
 }
 
 function comparableName(value: string) {
@@ -60,6 +65,10 @@ export async function POST(request: Request) {
   }
   const name = cleanName(payload.name);
   if (name.length < 2) return Response.json({ error: "Use a category name with at least 2 characters." }, { status: 400 });
+  if (payload.deliveryEstimate !== undefined && typeof payload.deliveryEstimate !== "string") {
+    return Response.json({ error: "Enter a valid delivery estimate." }, { status: 400 });
+  }
+  const deliveryEstimate = payload.deliveryEstimate === undefined ? "" : cleanDeliveryEstimate(payload.deliveryEstimate);
 
   const db = getDb();
   const existing = await orderedCategories();
@@ -68,7 +77,7 @@ export async function POST(request: Request) {
   }
   const id = crypto.randomUUID();
   try {
-    await db.insert(categories).values({ id, name, slug: await availableSlug(name), sortOrder: existing.length, active: true, showOnHomepage: payload.showOnHomepage !== false });
+    await db.insert(categories).values({ id, name, slug: await availableSlug(name), sortOrder: existing.length, active: true, showOnHomepage: payload.showOnHomepage !== false, deliveryEstimate });
   } catch (error) {
     if (isDuplicate(error)) return Response.json({ error: "That category already exists." }, { status: 409 });
     throw error;
@@ -112,6 +121,10 @@ export async function PATCH(request: Request) {
 
   const name = payload.name === undefined ? existing.name : cleanName(payload.name);
   if (name.length < 2) return Response.json({ error: "Use a category name with at least 2 characters." }, { status: 400 });
+  if (payload.deliveryEstimate !== undefined && typeof payload.deliveryEstimate !== "string") {
+    return Response.json({ error: "Enter a valid delivery estimate." }, { status: 400 });
+  }
+  const deliveryEstimate = payload.deliveryEstimate === undefined ? existing.deliveryEstimate : cleanDeliveryEstimate(payload.deliveryEstimate);
   const nameConflict = (await orderedCategories()).some((category) => category.id !== existing.id && comparableName(category.name) === comparableName(name));
   if (nameConflict) return Response.json({ error: "That category already exists." }, { status: 409 });
   const active = payload.active === undefined ? existing.active : payload.active;
@@ -122,7 +135,7 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    await db.update(categories).set({ name, slug: await availableSlug(name, existing.id), active, showOnHomepage, updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(categories.id, existing.id));
+    await db.update(categories).set({ name, slug: await availableSlug(name, existing.id), active, showOnHomepage, deliveryEstimate, updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(categories.id, existing.id));
   } catch (error) {
     if (isDuplicate(error)) return Response.json({ error: "That category already exists." }, { status: 409 });
     throw error;

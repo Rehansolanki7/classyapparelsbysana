@@ -83,6 +83,7 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
           <div className="price-line"><strong>{money(product.price)}</strong>{product.compareAt > product.price && <del>{money(product.compareAt)}</del>}</div>
           <p className="tax-note">Inclusive of all taxes</p>
           <p className="shipping-note">Shipping is calculated from your delivery address and added at checkout before payment.</p>
+          {product.deliveryEstimate.trim() && <p className="shipping-note">Estimated delivery: {product.deliveryEstimate}</p>}
           <p className="product-description">{product.description}</p>
           <dl><div><dt>Colour</dt><dd>{product.color || "As shown"}</dd></div><div><dt>Fabric</dt><dd>{fabric || "Ask Sana before ordering"}</dd></div><div><dt>Includes</dt><dd>{product.includes}</dd></div></dl>
           {product.hasSizes ? <>

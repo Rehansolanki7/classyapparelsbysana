@@ -34,6 +34,7 @@ export type CatalogProduct = {
   status: "draft" | "active" | "archived";
   featured: boolean;
   hasSizes: boolean;
+  deliveryEstimate: string;
   source: "manual" | "instagram";
   images: string[];
   variants: CatalogVariant[];
@@ -64,6 +65,7 @@ export const FALLBACK_PRODUCT: CatalogProduct = {
   status: "active",
   featured: true,
   hasSizes: true,
+  deliveryEstimate: "",
   source: "manual",
   images: [
     "/products/sea-mist-01.webp",
@@ -116,6 +118,7 @@ function mapProduct(
     status: row.status,
     featured: row.featured,
     hasSizes: row.hasSizes,
+    deliveryEstimate: managedCategory?.deliveryEstimate ?? "",
     source: row.source,
     images: images.length ? images.map((image) => image.url) : [row.primaryImage].filter(Boolean),
     variants: (row.hasSizes ? variants.filter((variant) => variant.size !== "One size" || variant.active) : variants.filter((variant) => variant.size === "One size")).map((variant) => ({

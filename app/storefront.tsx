@@ -296,7 +296,7 @@ export default function Storefront({ product, products, categories, settings }: 
           <button className="button button-dark add-button" onClick={addToBag} disabled={!hydrated || !selectedVariant || selectedStock <= 0}>Add to bag <span>{money(product.price)}</span></button>
           <a className="button whatsapp-product-button" href={whatsappHref(productMessage)} target="_blank" rel="noreferrer">Ask Sana on WhatsApp</a>
           <details open><summary>Details &amp; care <Icon name="chevron" size={17} /></summary><p>{product.care || "Follow the care instructions on the garment label."} Product colours can vary slightly across phone and screen settings.</p></details>
-          <details><summary>Delivery &amp; exchanges <Icon name="chevron" size={17} /></summary><p>Dispatch is typically planned within 2–4 working days. Unworn pieces with tags can be requested for a size exchange within 3 days of delivery.</p></details>
+          <details><summary>Delivery &amp; exchanges <Icon name="chevron" size={17} /></summary><p>Orders are normally prepared for dispatch within 1–2 weeks, though some orders may take longer. Unworn pieces with tags can be requested for a size exchange within 3 days of delivery.</p></details>
         </div>
       </section>
 

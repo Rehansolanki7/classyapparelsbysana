@@ -829,7 +829,7 @@ footer a:hover, footer button:hover { color: white; }
 .category-admin-intro { display: grid; grid-template-columns: 1fr minmax(300px, .72fr); gap: 34px; align-items: end; padding: 30px; background: #e1efed; }
 .category-admin-intro h2 { margin: 6px 0 10px; font-family: var(--serif); font-size: 39px; font-weight: 400; letter-spacing: -.04em; }
 .category-admin-intro p:not(.kicker) { max-width: 560px; margin: 0; color: var(--ink-soft); font-family: var(--serif); font-size: 14px; line-height: 1.55; }
-.category-create-form { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: end; }
+.category-create-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: end; }
 .category-create-form label, .category-admin-list label { display: flex; flex-direction: column; gap: 7px; }
 .category-create-form span, .category-admin-list label > span { color: var(--ink-soft); font-size: 8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .category-create-form input, .category-admin-list input { min-width: 0; height: 44px; border: 1px solid var(--line); padding: 0 11px; background: white; color: var(--ink); font: 15px var(--serif); }
@@ -837,7 +837,7 @@ footer a:hover, footer button:hover { color: white; }
 .category-create-form .feature-toggle input, .category-admin-list .feature-toggle input { width: auto; height: auto; min-height: 0; padding: 0; }
 .category-create-form .button { min-height: 44px; white-space: nowrap; }
 .category-admin-list { margin-top: 18px; border: 1px solid var(--line); background: white; }
-.category-admin-list > article { display: grid; grid-template-columns: auto minmax(190px, 1fr) minmax(150px, .7fr) auto; gap: 18px; align-items: end; padding: 17px 20px; border-bottom: 1px solid var(--line); }
+.category-admin-list > article { display: grid; grid-template-columns: auto minmax(160px, .9fr) minmax(180px, 1fr) minmax(150px, .7fr) auto; gap: 18px; align-items: end; padding: 17px 20px; border-bottom: 1px solid var(--line); }
 .category-admin-list > article:last-child { border-bottom: 0; }
 .category-admin-list > article.archived { background: #f1f0ed; opacity: .74; }
 .category-order { display: grid; grid-template-columns: repeat(2, 28px); gap: 4px; }
@@ -1176,6 +1176,7 @@ footer a:hover, footer button:hover { color: white; }
   .category-create-form { grid-template-columns: 1fr; }
   .category-create-form .button { width: 100%; }
   .category-admin-list > article { grid-template-columns: auto 1fr; gap: 14px; padding: 16px; }
+  .category-admin-list > article > label { grid-column: 2; }
   .category-meta { grid-column: 2; padding-bottom: 0; }
   .category-actions { grid-column: 1 / -1; justify-content: space-between; padding-top: 3px; }
   .coupon-fields { grid-template-columns: 1fr; }

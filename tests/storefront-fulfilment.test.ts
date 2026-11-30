@@ -44,6 +44,25 @@ test("home categories link to the existing category-filtered shop", async () => 
   assert.match(storefront, /WHATSAPP_COMMUNITY_URL/);
 });
 
+test("shipping copy allows one to two weeks and says orders may take longer", async () => {
+  const [policies, storefront] = await Promise.all([
+    readFile(new URL("../app/policies/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/storefront.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(policies, /prepared for dispatch within 1–2 weeks, though some orders may take longer/);
+  assert.match(storefront, /prepared for dispatch within 1–2 weeks, though some orders may take longer/);
+  assert.doesNotMatch(`${policies}\n${storefront}`, /2–4 working days/);
+});
+
+test("policy contact details and return-shipping terms stay hidden until configured", async () => {
+  const policies = await readFile(new URL("../app/policies/page.tsx", import.meta.url), "utf8");
+  assert.match(policies, /business\.ready && <a href="#contact">Business contact<\/a>/);
+  assert.match(policies, /business\.ready && <section id="contact">/);
+  assert.match(policies, /business\.exchangeReturnShippingPolicy &&/);
+  assert.doesNotMatch(policies, /must be published here before checkout is enabled/);
+  assert.doesNotMatch(policies, /business policy has not been configured yet/);
+});
+
 test("admin can choose homepage categories and mark products as no-size", async () => {
   const [schema, categoriesApi, productsApi, admin, storefront, shop, checkout, product] = await Promise.all([
     readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
