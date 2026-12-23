@@ -29,7 +29,7 @@ Use this list in order. A tick only means the item is complete once it has been 
 - [ ] Confirm a signed-out shopper is asked to sign in or create an account before entering a delivery address; confirm a saved checkout address and order are visible in that account afterwards.
 - [ ] Make one low-value live payment and refund it. Verify the MySQL order/line items/payment IDs, single stock decrement, owner email, customer email, account history and guest tracking.
 - [ ] Review the ₹99 domestic fee/free-shipping threshold. Optional `pincode_rules` rows may override the fee or estimate, but cannot block a valid Indian PIN while nationwide manual delivery is enabled.
-- [ ] For online international payment, set a reviewed flat `INTERNATIONAL_SHIPPING_PAISE`; otherwise international customers are safely routed to WhatsApp for a manual courier quote.
+- [ ] International customers are always routed to WhatsApp for a manual courier quote before payment; there is no online international shipping setting.
 - [ ] Review and publish the final shipping, return, exchange, privacy and terms wording.
 - [ ] Upload final product names, prices, stock and real product photographs.
 

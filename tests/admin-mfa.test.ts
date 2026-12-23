@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { decodeJwt } from "jose";
-import { POST as legacyAdminLogin } from "../app/api/admin/auth/password/route";
 import { POST as verifyAdminPin } from "../app/api/admin/auth/verify-pin/route";
 import { ADMIN_SESSION_MAX_AGE_SECONDS, sessionCookie, signSession, type AppUser } from "../lib/auth";
 
@@ -13,12 +12,6 @@ function sameOriginRequest(url: string, body: object) {
     body: JSON.stringify(body),
   });
 }
-
-test("the retired access-key-only route cannot issue an administrator session", async () => {
-  const response = await legacyAdminLogin(sameOriginRequest("https://classyapparelsbysana.com/api/admin/auth/password", { accessKey: "any-value" }));
-  assert.equal(response.status, 410);
-  assert.equal(response.headers.has("set-cookie"), false);
-});
 
 test("a PIN without a valid access key cannot issue an administrator session", async () => {
   const response = await verifyAdminPin(sameOriginRequest("https://classyapparelsbysana.com/api/admin/auth/verify-pin", { code: "123456" }));

@@ -39,7 +39,7 @@ The attached source did not have sufficiently safe transaction boundaries around
 - Repeated deployments no longer duplicate product gallery rows. Migration `0001_release_hardening.sql` removes existing duplicates and adds a unique product/image constraint.
 - Invalid `000000` PIN codes are rejected, while every valid Indian PIN is accepted for nationwide manual fulfilment. Optional PIN rows only refine the fee and delivery estimate.
 - Checkout includes all 36 Indian states/union territories and all 249 ISO country choices. International postal formats and calling codes are validated, and the country code is stored with the order.
-- International delivery uses a manual WhatsApp quote until a reviewed `INTERNATIONAL_SHIPPING_PAISE` value is configured; the website never invents or silently omits an international courier charge.
+- International delivery always uses a manual WhatsApp quote before payment; the website never invents or silently omits an international courier charge.
 - Server-provided shipping cost is reflected in checkout instead of relying only on a browser-side estimate.
 - MySQL inventory release now uses the scalar `GREATEST(0, value)` function rather than aggregate `MAX(0, value)`. This fixes the 25 August checkout failure reported from the live backend.
 - Checkout reads API bodies defensively. Empty, HTML or otherwise non-JSON 500 responses now show a safe customer message instead of `Unexpected end of JSON input`.
@@ -91,7 +91,7 @@ The attached source did not have sufficiently safe transaction boundaries around
 1. Redeploy the Hostinger-compatible release candidate to staging or maintenance. Migration `0001_release_hardening` is already journalled; the build should apply only `0002_manual_delivery` to add the order country and expand postal-code storage.
 2. Inspect the real `orders`, `order_items`, inventory, migration journal and image-row counts. Confirm database credentials use a least-privilege application user.
 3. Fill the verified legal business name, postal address, customer-care contact, grievance officer and return-shipping responsibility. Do not invent these values.
-4. Review domestic and international courier charges. Optional `pincode_rules` rows can refine Indian fees/estimates; set `INTERNATIONAL_SHIPPING_PAISE` only after approving a flat international rate.
+4. Review domestic and international courier charges. Optional `pincode_rules` rows can refine Indian fees/estimates; international orders are quoted manually over WhatsApp.
 5. Confirm Razorpay test keys, webhook URL and subscriptions to `payment.captured`, `payment.failed` and `refund.processed`.
 6. In Razorpay test mode, test success, failed-attempt retry, duplicate webhook, timeout, expiry/late capture, sold-out conflict, reconciliation and repeated refund.
 7. Make one controlled low-value live payment and refund. Verify exactly one order, one stock decrement, expected emails, account history, guest tracking, refund ID and exactly one stock restoration.
