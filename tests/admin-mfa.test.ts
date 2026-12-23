@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { after } from "node:test";
 import { decodeJwt } from "jose";
 import { POST as verifyAdminPin } from "../app/api/admin/auth/verify-pin/route";
 import { ADMIN_SESSION_MAX_AGE_SECONDS, sessionCookie, signSession, type AppUser } from "../lib/auth";
+import { closeDbPool } from "./helpers/db-guard";
+
+// The routes under test open a database pool when DB_* is set; close it so this file can exit.
+after(closeDbPool);
 
 function sameOriginRequest(url: string, body: object) {
   return new Request(url, {

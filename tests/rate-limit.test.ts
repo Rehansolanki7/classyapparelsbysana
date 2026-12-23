@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test, { afterEach, mock } from "node:test";
+import test, { after, afterEach, mock } from "node:test";
 import { POST as passwordLogin } from "../app/api/auth/password/login/route";
 import { checkRateLimit, clientAddress } from "../lib/rate-limit";
+import { closeDbPool } from "./helpers/db-guard";
 
 const withHeaders = (headers: Record<string, string>) => new Request("https://example.com", { headers });
+
+// The login route opens a database pool when DB_* is set; close it so this file can exit.
+after(closeDbPool);
 
 afterEach(() => {
   delete process.env.TRUSTED_PROXY_HOPS;
