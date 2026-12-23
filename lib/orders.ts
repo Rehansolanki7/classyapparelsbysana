@@ -8,7 +8,7 @@ class InventoryConflict extends Error {}
 class CouponConflict extends Error {}
 class CancelledCheckoutConflict extends Error {}
 
-function affected(result: unknown) {
+export function affected(result: unknown) {
   return Number((result as Array<{ affectedRows?: number }>)[0]?.affectedRows ?? 0);
 }
 
