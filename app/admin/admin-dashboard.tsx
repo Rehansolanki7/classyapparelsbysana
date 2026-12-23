@@ -509,7 +509,8 @@ export default function AdminDashboard({
       const response = await fetch("/api/admin/products", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(draft),
+        // expectedStock lets the server tell an edited stock number from one that is just still on screen.
+        body: JSON.stringify({ ...draft, variants: draft.variants.map((variant) => ({ ...variant, expectedStock: products.find((item) => item.id === draft.id)?.variants.find((loaded) => loaded.id === variant.id)?.stock })) }),
       });
       const result = (await response.json().catch(() => ({}))) as { error?: string; slug?: string; variants?: CatalogProduct["variants"] };
       if (!response.ok) {
