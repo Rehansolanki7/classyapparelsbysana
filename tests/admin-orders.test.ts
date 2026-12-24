@@ -42,13 +42,13 @@ test("admin fulfilment view includes paid-order delivery details and keeps payme
   assert.match(dashboard, /This payment attempt cannot enter packing or shipping/);
 });
 
-test("cancel and refund is only offered and accepted for orders waiting to pack", async () => {
+test("cancel and refund is only offered and accepted before an order ships", async () => {
   const [dashboard, route] = await Promise.all([
     readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/api/admin/orders/route.ts", import.meta.url), "utf8"),
   ]);
-  assert.match(dashboard, /order\.status === "paid" && <button[^\n]*Cancel & refund order<\/button>/);
-  assert.match(route, /order\.status !== "paid" && order\.status !== "refund_pending"/);
+  assert.match(dashboard, /\(order\.status === "paid" \|\| order\.status === "processing"\) && <button[^\n]*Cancel & refund order<\/button>/);
+  assert.match(route, /\["paid", "processing", "refund_pending"\]\.includes\(order\.status\)/);
 });
 
 test("order limits accept whole numbers within the supported range", () => {
