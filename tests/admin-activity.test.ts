@@ -44,6 +44,15 @@ test("admin overview alerts on captured paid orders waiting for fulfilment", asy
   assert.match(dashboard, /setOrderFilter\("to_pack"\)/);
 });
 
+test("notification bell says what it counts and its panel id always exists for aria-controls", async () => {
+  const panel = await readFile(new URL("../app/admin/admin-notifications-panel.tsx", import.meta.url), "utf8");
+  assert.match(panel, /Notifications: \$\{summary\}/);
+  assert.match(panel, /\$\{paidOrders\.length === 1 \? "order" : "orders"\} to pack/);
+  assert.match(panel, /low on stock/);
+  assert.match(panel, /id="admin-notification-panel"[^\n]*hidden=\{!open\}/);
+  assert.match(panel, /aria-labelledby="admin-notification-heading"/);
+});
+
 test("admin product rows open the selected product editor", async () => {
   const dashboard = await readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8");
   assert.match(dashboard, /function openProduct\(id: string\)/);
