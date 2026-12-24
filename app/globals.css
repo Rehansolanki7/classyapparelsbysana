@@ -818,8 +818,9 @@ footer a:hover, footer button:hover { color: white; }
 .admin-unsaved { display: inline-block; margin-top: 9px; padding: 5px 8px; background: #f5ead8; color: #805d22; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .admin-topbar > div:last-child { display: flex; align-items: center; gap: 18px; }
 .admin-notification-wrap { position: relative; }
-.admin-notification-button { position: relative; width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; }
+.admin-notification-button { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; }
 .admin-notification-button:hover, .admin-notification-button[aria-expanded="true"] { border-color: var(--aqua-deep); background: #e3efed; }
+.admin-notification-button.has-notifications { border-color: #b24b4b; }
 .admin-notification-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .admin-notification-button > span { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: #b24b4b; color: white; font-size: 12px; font-weight: 700; }
 .admin-notification-panel { position: absolute; top: calc(100% + 12px); right: 0; z-index: 40; width: min(390px, calc(100vw - 36px)); padding: 17px; border: 1px solid var(--line); background: var(--paper); box-shadow: 0 18px 40px rgba(18, 35, 37, .16); }
@@ -836,6 +837,7 @@ footer a:hover, footer button:hover { color: white; }
 .admin-notification-item strong { overflow: hidden; font-family: var(--serif); font-size: 14px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .admin-notification-item small { color: var(--ink-soft); font-size: 12px; line-height: 1.35; }
 .admin-notification-empty { margin: 18px 0 2px; color: var(--ink-soft); font-family: var(--serif); font-size: 14px; }
+.admin-notification-note { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 12px; line-height: 1.4; }
 .admin-view-store { border-bottom: 1px solid currentColor; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .admin-notice { position: relative; margin-top: 24px; padding: 14px 45px 14px 16px; border-left: 3px solid var(--aqua-deep); background: #e0eeeb; font-family: var(--serif); font-size: 14px; }
 .categories-admin { max-width: 1080px; margin-top: 38px; }
