@@ -2,6 +2,8 @@ import { eq, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { storefrontSettings } from "../db/schema";
 
+export const MAX_HERO_SLIDES = 20;
+
 export type StorefrontSettings = {
   promotionText: string;
   promotionCtaLabel: string;
@@ -9,6 +11,8 @@ export type StorefrontSettings = {
   featuredProductId: string;
   featuredKicker: string;
   featuredHeroImageUrl: string;
+  /** Hero slideshow products in the admin's order. Empty means every live product rotates. */
+  heroProductIds: string[];
   collectionKicker: string;
   collectionHeading: string;
   collectionBody: string;
@@ -34,6 +38,7 @@ export const defaultStorefrontSettings: StorefrontSettings = {
   featuredProductId: "",
   featuredKicker: "Just arrived",
   featuredHeroImageUrl: "",
+  heroProductIds: [],
   collectionKicker: "New arrival",
   collectionHeading: "Made to be noticed. Easy enough for every day.",
   collectionBody: "Our drops are intentionally small. Each piece is photographed honestly so you can see the colour, fall and finishing before you choose.",
@@ -64,6 +69,7 @@ export async function getStorefrontSettings(): Promise<StorefrontSettings> {
       featuredProductId: settings.featuredProductId,
       featuredKicker: settings.featuredKicker || defaultStorefrontSettings.featuredKicker,
       featuredHeroImageUrl: settings.featuredHeroImageUrl,
+      heroProductIds: settings.heroProductIds.split(",").filter(Boolean),
       collectionKicker: settings.collectionKicker || defaultStorefrontSettings.collectionKicker,
       collectionHeading: settings.collectionHeading || defaultStorefrontSettings.collectionHeading,
       collectionBody: settings.collectionBody || defaultStorefrontSettings.collectionBody,
@@ -86,16 +92,22 @@ export async function getStorefrontSettings(): Promise<StorefrontSettings> {
   }
 }
 
+/** Keeps the admin's order, drops unknown, inactive and duplicate product IDs. */
+export function liveHeroProductIds(requested: string[], liveIds: Set<string>) {
+  return [...new Set(requested)].filter((id) => liveIds.has(id)).slice(0, MAX_HERO_SLIDES);
+}
+
 export async function saveStorefrontSettings(input: StorefrontSettings) {
   const db = getDb();
+  const row = { ...input, heroProductIds: input.heroProductIds.join(",") };
   await db
     .insert(storefrontSettings)
     .values({
       id: 1,
-      ...input,
+      ...row,
       // Kept in sync while older deployments still have the legacy columns.
       announcementPrimary: input.promotionText,
       announcementSecondary: "",
     })
-    .onDuplicateKeyUpdate({ set: { ...input, announcementPrimary: input.promotionText, announcementSecondary: "", updatedAt: sql`CURRENT_TIMESTAMP` } });
+    .onDuplicateKeyUpdate({ set: { ...row, announcementPrimary: input.promotionText, announcementSecondary: "", updatedAt: sql`CURRENT_TIMESTAMP` } });
 }

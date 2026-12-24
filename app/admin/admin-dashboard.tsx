@@ -10,6 +10,7 @@ import { countryName } from "../../lib/locations";
 import { DEFAULT_ADMIN_ORDER_LIMIT, MAX_ADMIN_ORDER_LIMIT, isFulfillableOrder, matchesOrderFilter, parseAdminOrderLimit, type OrderFilter } from "../../lib/admin-order-filters";
 import type { StorefrontSettings } from "../../lib/storefront-settings";
 import { SHIPPING_ZONES, type PincodeRule, type ShippingRateCard, type ShippingZone } from "../../lib/shipping-types";
+import { activityLabel, activitySummary, formatActivityTime, matchesActivityDay } from "../../lib/admin-activity";
 
 type ImportItem = {
   id: number;
@@ -198,26 +199,6 @@ function activityCategory(event: SystemEvent): Exclude<ActivityCategory, "all"> 
   return "system";
 }
 
-function activityLabel(eventType: string) {
-  const labels: Record<string, string> = {
-    "admin.storefront_content_updated": "Homepage content published",
-    "admin.shipping_rates_published": "Shipping prices published",
-    "admin.shipping_rates_publish_failed": "Shipping price update failed",
-    "admin.order_legal_hold_enabled": "Order legal hold enabled",
-    "admin.order_legal_hold_removed": "Order legal hold removed",
-    "checkout.payment_order_unavailable": "Payment order could not be created",
-    "checkout.payment_order_save_failed": "Payment order could not be saved",
-    "checkout.reservation_failed": "Bag reservation failed",
-    "checkout.order_creation_failed": "Checkout order creation failed",
-    "checkout.payment_captured": "Payment captured",
-    "checkout.payment_signature_failed": "Payment signature rejected",
-    "checkout.captured_payment_not_fulfillable": "Captured payment blocked from fulfilment",
-    "payment.refund_amount_mismatch": "Refund amount did not match order",
-    "payment.refund_id_mismatch": "Refund reference did not match order",
-  };
-  return labels[eventType] ?? eventType.replace(/[._]/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
-}
-
 function activityGuidance(eventType: string) {
   const guidance: Record<string, string> = {
     "checkout.payment_order_unavailable": "Meaning: the site prepared a temporary checkout, but Razorpay did not return a valid payment order. No payment was taken and the temporary stock reservation was released. Customer contact and address details are intentionally scrubbed from this unpaid attempt.",
@@ -268,6 +249,7 @@ function validateProduct(product: CatalogProduct, categories: ManagedCategory[])
 
 function productErrorsFromServer(message: string): ProductFieldErrors {
   const normalized = message.toLowerCase();
+  if (normalized.includes("name")) return { name: message };
   if (normalized.includes("price")) return { price: message };
   if (normalized.includes("image") || normalized.includes("photo")) return { images: message };
   if (normalized.includes("weight")) return { packedWeightGrams: message };
@@ -361,11 +343,13 @@ export default function AdminDashboard({
   const [activityCategoryFilter, setActivityCategoryFilter] = useState<ActivityCategory>("all");
   const [activitySeverityFilter, setActivitySeverityFilter] = useState<"all" | SystemEvent["severity"]>("all");
   const [activitySearch, setActivitySearch] = useState("");
+  const [activityDay, setActivityDay] = useState("");
   const [storefrontSettings, setStorefrontSettings] = useState(initialStorefrontSettings);
   const [shippingCards, setShippingCards] = useState(initialShippingConfiguration.cards);
   const [pinRules, setPinRules] = useState(initialShippingConfiguration.pincodeRules);
   const [simpleShippingRates, setSimpleShippingRates] = useState<SimpleShippingRates>(() => simpleShippingRatesFromCards(initialShippingConfiguration.cards));
   const [shippingPreview, setShippingPreview] = useState<{ zone: ShippingZone; weightGrams: number }>({ zone: "maharashtra", weightGrams: 500 });
+  const [simpleShippingConfirmOpen, setSimpleShippingConfirmOpen] = useState(false);
   const closeAdminMenu = useCallback(() => setAdminMenuOpen(false), []);
   const adminMenuDialogRef = useOverlayDialog<HTMLElement>(adminMenuOpen, closeAdminMenu, "[data-admin-menu-close]");
   const notificationRef = useRef<HTMLDivElement>(null);
@@ -389,6 +373,12 @@ export default function AdminDashboard({
   const activeProducts = products.filter((product) => product.status === "active");
   const selectedHomepageProduct = activeProducts.find((product) => product.id === storefrontSettings.featuredProductId) ?? null;
   const homepageImages = selectedHomepageProduct?.images ?? [];
+  const chosenHeroIds = liveHeroIds(storefrontSettings.heroProductIds);
+  // Chosen slides first in their slideshow order, then the remaining live products in shop order.
+  const heroSlideRows = [
+    ...chosenHeroIds.flatMap((id) => activeProducts.find((product) => product.id === id) ?? []),
+    ...activeProducts.filter((product) => !chosenHeroIds.includes(product.id)),
+  ];
   const productOrderItems = useMemo(() => {
     const next = [...products];
     if (productOrderMode === "latest") next.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
@@ -409,6 +399,7 @@ export default function AdminDashboard({
   const visibleActivities = initialEvents.filter((event) => {
     if (activityCategoryFilter !== "all" && activityCategory(event) !== activityCategoryFilter) return false;
     if (activitySeverityFilter !== "all" && event.severity !== activitySeverityFilter) return false;
+    if (!matchesActivityDay(event.createdAt, activityDay)) return false;
     if (!normalizedActivitySearch) return true;
     return [activityLabel(event.eventType), event.eventType, event.detail, event.entityType ?? "", event.entityId ?? ""].join(" ").toLowerCase().includes(normalizedActivitySearch);
   });
@@ -979,6 +970,7 @@ export default function AdminDashboard({
   async function advanceOrder(order: OrderItem) {
     const nextStatus = order.status === "paid" || order.status === "processing" ? "shipped" : order.status === "shipped" ? "delivered" : "";
     if (!nextStatus) return;
+    if (nextStatus === "shipped" && !window.confirm(`Mark ${order.orderNumber} as shipped? The customer will see it as on its way.`)) return;
     const successMessage = nextStatus === "shipped" ? "Order marked shipped and ready for the customer to track." : "Order marked delivered.";
     await saveOrder(order, nextStatus, successMessage);
   }
@@ -1061,6 +1053,29 @@ export default function AdminDashboard({
       detailPrimaryImageUrl: images[2] ?? images[0] ?? "",
       detailSecondaryImageUrl: images[4] ?? images[1] ?? images[0] ?? "",
     }));
+  }
+
+  // Only live products can be in the slideshow; anything else is dropped when the list is edited or saved.
+  function liveHeroIds(ids: string[]) {
+    return ids.filter((id) => activeProducts.some((product) => product.id === id));
+  }
+
+  function toggleHeroSlide(id: string) {
+    setStorefrontSettings((current) => {
+      const ids = liveHeroIds(current.heroProductIds);
+      return { ...current, heroProductIds: ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id] };
+    });
+  }
+
+  function moveHeroSlide(id: string, direction: -1 | 1) {
+    setStorefrontSettings((current) => {
+      const ids = liveHeroIds(current.heroProductIds);
+      const index = ids.indexOf(id);
+      const nextIndex = index + direction;
+      if (index < 0 || nextIndex < 0 || nextIndex >= ids.length) return current;
+      [ids[index], ids[nextIndex]] = [ids[nextIndex], ids[index]];
+      return { ...current, heroProductIds: ids };
+    });
   }
 
   function updateSimpleShippingRate(zone: ShippingZone, patch: Partial<SimpleShippingRate>) {
@@ -1175,13 +1190,20 @@ export default function AdminDashboard({
                 <option value="all">All severities</option><option value="security">Security</option><option value="error">Error</option><option value="warning">Warning</option><option value="info">Information</option>
               </select>
             </div>
-            <small>{visibleActivities.length} matching event{visibleActivities.length === 1 ? "" : "s"}</small>
+            <div>
+              <span>Day (India time)</span>
+              <div className="activity-day-control">
+                <input type="date" value={activityDay} onChange={(event) => setActivityDay(event.target.value)} aria-label="Show activity for one day (India time)" />
+                <button type="button" className="text-link" onClick={() => setActivityDay("")} disabled={!activityDay}>All days</button>
+              </div>
+            </div>
+            <small>{visibleActivities.length} matching event{visibleActivities.length === 1 ? "" : "s"} · latest {initialEvents.length} loaded</small>
           </section>
           {initialEvents.length === 0 ? <div className="admin-empty"><span>◌</span><h2>No important activity yet</h2><p>Security, payment and operational events will appear here when action is needed.</p></div>
             : visibleActivities.length === 0 ? <div className="admin-empty"><span>⌕</span><h2>No matching activity</h2><p>Clear the search or choose a different filter.</p></div>
               : <div className="activity-log-list">{visibleActivities.map((event) => <article key={event.id}>
-                <div className="activity-event-tags"><span className={`event-severity ${event.severity}`}>{event.severity}</span><span className={`activity-category ${activityCategory(event)}`}>{activityCategory(event)}</span></div>
-                <div><h3>{activityLabel(event.eventType)}</h3><p>{event.detail || "No additional detail was recorded."}</p>{activityGuidance(event.eventType) && <p className="activity-guidance">{activityGuidance(event.eventType)}</p>}<small>{event.entityType ? `${event.entityType}${event.entityId ? ` · ${event.entityId}` : ""}` : "System"} · {shortDate(event.createdAt)}</small></div>
+                <div className="activity-event-tags"><span className={`event-severity ${event.severity}`}>{event.severity}</span>{activityCategory(event) !== event.severity && <span className={`activity-category ${activityCategory(event)}`}>{activityCategory(event)}</span>}</div>
+                <div><h3>{activityLabel(event.eventType)}</h3><p>{activitySummary(event.eventType)}</p>{activityGuidance(event.eventType) && <p className="activity-guidance">{activityGuidance(event.eventType)}</p>}<small>{event.entityType ? `${event.entityType}${event.entityId ? ` · ${event.entityId}` : ""}` : "System"} · {formatActivityTime(event.createdAt)}{event.detail ? ` · ${event.detail}` : ""}</small></div>
               </article>)}</div>}
         </div>}
 
@@ -1328,12 +1350,12 @@ export default function AdminDashboard({
                 <header><div><p className="kicker">{shortDate(order.createdAt)}</p><h3>{order.orderNumber}</h3></div><strong>{rupees(order.totalPaise / 100)}</strong><span className={`status-pill ${order.status}`}>{order.status.replace("_", " ")}</span></header>
                 {fulfilable ? <>
                   <div className="fulfilment-order-grid">
-                    <section className="order-customer-details"><p className="kicker">Delivery to</p><h4>{order.customerName}</h4><a href={`tel:${order.phone}`}>{order.phone}</a><a href={`mailto:${order.email}`}>{order.email}</a><p>{deliveryAddress(order)}</p>{order.customerNote && <div className="order-customer-note"><strong>Note for Sana</strong><p>{order.customerNote}</p></div>}<div><button type="button" className="button button-outline" onClick={() => copyDeliveryDetails(order)}>Copy delivery details</button>{whatsappUrl && <a className="text-link" href={whatsappUrl} target="_blank" rel="noreferrer">WhatsApp customer ↗</a>}</div></section>
+                    <section className="order-customer-details"><p className="kicker">Delivery to</p><h4>{order.customerName}</h4><a href={`tel:${order.phone}`}>{order.phone}</a><a href={`mailto:${order.email}`}>{order.email}</a><p>{deliveryAddress(order)}</p>{order.customerNote && <div className="order-customer-note"><strong>Note for Sana</strong><p>{order.customerNote}</p></div>}<div><button type="button" className="button button-outline" aria-label={`Copy delivery details: ${order.orderNumber}`} onClick={() => copyDeliveryDetails(order)}>Copy delivery details</button>{whatsappUrl && <a className="text-link" href={whatsappUrl} target="_blank" rel="noreferrer">WhatsApp customer ↗</a>}</div></section>
                     <section className="order-items-summary"><p className="kicker">Pack these items</p>{order.items.length ? order.items.map((item, index) => <div key={`${item.productName}-${item.size}-${index}`}><strong>{item.quantity} × {item.productName}</strong><span>Size {item.size}</span></div>) : <p>Line items are unavailable. Do not dispatch before checking the customer order record.</p>}</section>
-                    <section className="order-fulfilment-actions"><p className="kicker">Fulfilment</p><h4>{order.status === "paid" ? "Ready to pack" : order.status === "processing" ? "Packing in progress" : order.status === "shipped" ? "On its way" : "Delivered"}</h4>{order.status !== "delivered" && <><label><span>Courier <small>optional for now</small></span><input value={order.courierName} onChange={(event) => updateOrderDraft(order.id, { courierName: event.target.value })} placeholder="Delhivery, Blue Dart…" /></label><label><span>Tracking number / AWB <small>can be added later</small></span><input value={order.trackingNumber} onChange={(event) => updateOrderDraft(order.id, { trackingNumber: event.target.value })} placeholder="Shipment reference" /></label><label><span>Tracking link <small>optional</small></span><input type="url" value={order.trackingUrl} onChange={(event) => updateOrderDraft(order.id, { trackingUrl: event.target.value })} placeholder="https://…" /></label><p className="order-tracking-hint">You can mark the order shipped now and add tracking details when the courier confirms the shipment.</p><div className="order-action-buttons"><button className="button button-outline" onClick={() => saveOrder(order, order.status, "Tracking details saved.")} disabled={busy}>Save tracking</button>{order.status === "paid" && <button className="button button-outline" onClick={() => saveOrder(order, "processing", "Order moved to packing.")} disabled={busy}>Start packing</button>}{nextAction && <button className="button button-dark" onClick={() => advanceOrder(order)} disabled={busy}>{nextAction}</button>}</div></>}{order.status === "delivered" && <p className="order-complete-note">This order is complete. Tracking details remain in the customer view.</p>}</section>
+                    <section className="order-fulfilment-actions"><p className="kicker">Fulfilment</p><h4>{order.status === "paid" ? "Ready to pack" : order.status === "processing" ? "Packing in progress" : order.status === "shipped" ? "On its way" : "Delivered"}</h4>{order.status !== "delivered" && <><label><span>Courier <small>optional for now</small></span><input value={order.courierName} onChange={(event) => updateOrderDraft(order.id, { courierName: event.target.value })} placeholder="Delhivery, Blue Dart…" /></label><label><span>Tracking number / AWB <small>can be added later</small></span><input value={order.trackingNumber} onChange={(event) => updateOrderDraft(order.id, { trackingNumber: event.target.value })} placeholder="Shipment reference" /></label><label><span>Tracking link <small>optional</small></span><input type="url" value={order.trackingUrl} onChange={(event) => updateOrderDraft(order.id, { trackingUrl: event.target.value })} placeholder="https://…" /></label><p className="order-tracking-hint">You can mark the order shipped now and add tracking details when the courier confirms the shipment.</p><div className="order-action-buttons"><button className="button button-outline" aria-label={`Save tracking: ${order.orderNumber}`} onClick={() => saveOrder(order, order.status, "Tracking details saved.")} disabled={busy}>Save tracking</button>{order.status === "paid" && <button className="button button-outline" aria-label={`Start packing: ${order.orderNumber}`} onClick={() => saveOrder(order, "processing", "Order moved to packing.")} disabled={busy}>Start packing</button>}{nextAction && <button className="button button-dark" aria-label={`${nextAction}: ${order.orderNumber}`} onClick={() => advanceOrder(order)} disabled={busy}>{nextAction}</button>}</div></>}{order.status === "delivered" && <p className="order-complete-note">This order is complete. Tracking details remain in the customer view.</p>}</section>
                   </div>
-                  <footer className="fulfilment-order-footer"><span>Payment confirmed</span><span className={`status-pill ${order.adminNotificationStatus}`}>Email {order.adminNotificationStatus.replace("_", " ")}</span>{order.adminNotificationStatus !== "sent" && <button type="button" className="text-link" onClick={() => resendOrderAlert(order.id)} disabled={busy}>Retry order email</button>}<button type="button" className="text-link refund-action" onClick={() => refundOrder(order.id)} disabled={busy}>Cancel & refund order</button><a href={`/track-order?order=${encodeURIComponent(order.orderNumber)}`} target="_blank" rel="noreferrer">Customer view ↗</a><details><summary>More controls</summary><label className="feature-toggle"><input type="checkbox" checked={order.legalHold} onChange={(event) => changeLegalHold(order, event.target.checked)} disabled={busy} /><span>Legal hold</span></label></details></footer>
-                </> : <section className="order-payment-review"><p className="kicker">Not a shipping order</p><h4>{order.status === "refund_pending" ? "Refund in progress" : order.paymentStatus === "refunded" ? "Refunded" : "Payment has not been captured"}</h4><p>{order.status === "refund_pending" ? "Do not pack or dispatch this order. It remains here only until Razorpay confirms the full refund." : order.paymentStatus === "refunded" ? "This payment was refunded and cannot enter fulfilment." : "This payment attempt cannot enter packing or shipping. Canceled attempts have their delivery data cleared automatically."}</p><div>{order.razorpayOrderId && !["captured", "refunded"].includes(order.paymentStatus) && <button type="button" className="button button-outline" onClick={() => reconcileOrder(order.id)} disabled={busy}>Check Razorpay again</button>}{order.paymentStatus === "captured" && <button type="button" className="button button-outline" onClick={() => refundOrder(order.id)} disabled={busy}>Retry full refund</button>}<details><summary>Payment reference</summary><p>Payment: {order.paymentStatus.replace("_", " ")} · Fulfilment: {order.status.replace("_", " ")}</p></details></div></section>}
+                  <footer className="fulfilment-order-footer"><span>Payment confirmed</span><span className={`status-pill ${order.adminNotificationStatus}`}>Email {order.adminNotificationStatus.replace("_", " ")}</span>{order.adminNotificationStatus !== "sent" && <button type="button" className="text-link" aria-label={`Retry order email: ${order.orderNumber}`} onClick={() => resendOrderAlert(order.id)} disabled={busy}>Retry order email</button>}<button type="button" className="text-link refund-action" aria-label={`Cancel & refund order: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Cancel & refund order</button><a href={`/track-order?order=${encodeURIComponent(order.orderNumber)}`} target="_blank" rel="noreferrer">Customer view ↗</a><details><summary>More controls</summary><label className="feature-toggle"><input type="checkbox" checked={order.legalHold} onChange={(event) => changeLegalHold(order, event.target.checked)} disabled={busy} /><span>Legal hold</span></label></details></footer>
+                </> : <section className="order-payment-review"><p className="kicker">Not a shipping order</p><h4>{order.status === "refund_pending" ? "Refund in progress" : order.paymentStatus === "refunded" ? "Refunded" : "Payment has not been captured"}</h4><p>{order.status === "refund_pending" ? "Do not pack or dispatch this order. It remains here only until Razorpay confirms the full refund." : order.paymentStatus === "refunded" ? "This payment was refunded and cannot enter fulfilment." : "This payment attempt cannot enter packing or shipping. Canceled attempts have their delivery data cleared automatically."}</p><div>{order.razorpayOrderId && !["captured", "refunded"].includes(order.paymentStatus) && <button type="button" className="button button-outline" aria-label={`Check Razorpay again: ${order.orderNumber}`} onClick={() => reconcileOrder(order.id)} disabled={busy}>Check Razorpay again</button>}{order.paymentStatus === "captured" && <button type="button" className="button button-outline" aria-label={`Retry full refund: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Retry full refund</button>}<details><summary>Payment reference</summary><p>Payment: {order.paymentStatus.replace("_", " ")} · Fulfilment: {order.status.replace("_", " ")}</p></details></div></section>}
               </article>;
             })}
           </div>}
@@ -1386,7 +1408,7 @@ export default function AdminDashboard({
               return <article key={zone}><strong>{zoneLabel(zone)}</strong><small>Customer delivery price</small><label><span>₹</span><input type="number" min={HANDLING_FEE_RUPEES} max="10000" step="1" value={rate.customerPrice} onChange={(event) => updateSimpleShippingRate(zone, { customerPrice: Number(event.target.value) })} /></label><div className="simple-delivery-days"><span>Delivery estimate</span><input type="number" min="1" max="30" value={rate.deliveryDaysMin} onChange={(event) => updateSimpleShippingRate(zone, { deliveryDaysMin: Number(event.target.value) })} /><i>to</i><input type="number" min="1" max="45" value={rate.deliveryDaysMax} onChange={(event) => updateSimpleShippingRate(zone, { deliveryDaysMax: Number(event.target.value) })} /><b>days</b></div></article>;
             })}</div>
             <p className="shipping-simple-note">Publishing this replaces the existing weight bands with these three prices. PIN-code exceptions are kept exactly as they are. Most shops only need this section.</p>
-            <button className="button button-dark" onClick={publishSimpleShipping} disabled={busy}>{busy ? "Publishing…" : "Publish simple delivery prices"}</button>
+            {simpleShippingConfirmOpen ? <div className="shipping-publish-confirm" role="group" aria-label="Confirm publishing simple delivery prices"><p><strong>Publish these three prices now?</strong> This replaces all the weight-based delivery bands. PIN-code exceptions stay as they are.</p><div><button className="button button-dark" onClick={() => { setSimpleShippingConfirmOpen(false); void publishSimpleShipping(); }} disabled={busy}>Publish now</button><button className="text-link" onClick={() => setSimpleShippingConfirmOpen(false)} disabled={busy}>Cancel</button></div></div> : <button className="button button-dark" onClick={() => setSimpleShippingConfirmOpen(true)} disabled={busy}>{busy ? "Publishing…" : "Publish simple delivery prices"}</button>}
           </section>
 
           <details className="shipping-advanced"><summary>Advanced: use different prices by weight or make a PIN-code exception</summary><div className="shipping-advanced-content">
@@ -1400,6 +1422,16 @@ export default function AdminDashboard({
           <section className="storefront-editor">
             <div><p className="kicker">Homepage editor</p><h2>Control the first impression.</h2><p>Choose the product and exact product photos for the home page, then change every headline and paragraph around them. Product name, price and stock remain managed in Products so customers always see correct selling details.</p></div>
             <section className="homepage-product-editor"><div><p className="kicker">Just-arrived product</p><h3>Choose what the home page features.</h3><p>Select a live product, then pick its gallery photos for the hero and “Thoughtful details” section.</p></div><label><span>Featured product</span><select value={storefrontSettings.featuredProductId} onChange={(event) => selectHomepageProduct(event.target.value)}><option value="">Use the product marked “Feature on home page”</option>{activeProducts.map((product) => <option key={product.id} value={product.id}>{product.name} · {rupees(product.price)}</option>)}</select></label><label><span>Small label above the product</span><input value={storefrontSettings.featuredKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, featuredKicker: event.target.value })} placeholder="Just arrived" /></label>{selectedHomepageProduct ? <div className="homepage-image-picker"><strong>{selectedHomepageProduct.name} photos</strong><div><label><span>Hero photo</span><select value={storefrontSettings.featuredHeroImageUrl} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, featuredHeroImageUrl: event.target.value })}>{homepageImages.map((image, index) => <option key={image} value={image}>Photo {index + 1}</option>)}</select></label><label><span>Detail photo one</span><select value={storefrontSettings.detailPrimaryImageUrl} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailPrimaryImageUrl: event.target.value })}>{homepageImages.map((image, index) => <option key={image} value={image}>Photo {index + 1}</option>)}</select></label><label><span>Detail photo two</span><select value={storefrontSettings.detailSecondaryImageUrl} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailSecondaryImageUrl: event.target.value })}>{homepageImages.map((image, index) => <option key={image} value={image}>Photo {index + 1}</option>)}</select></label></div><small>Need another picture? Add it to this product’s gallery under Products, then return here.</small></div> : <p className="homepage-product-hint">Choose a product above to unlock its photo choices.</p>}</section>
+            <section className="homepage-slide-editor" aria-labelledby="homepage-slide-heading">
+              <div><p className="kicker">Hero slideshow</p><h3 id="homepage-slide-heading">Choose the products that rotate in the hero.</h3><p>Tick the products to show, then use the arrows to set their order. If none are ticked, the slideshow shows every live product in shop order.</p></div>
+              {activeProducts.length ? <ol className="homepage-slide-list">{heroSlideRows.map((product) => {
+                const position = chosenHeroIds.indexOf(product.id);
+                return <li key={product.id}>
+                  <label className="feature-toggle"><input type="checkbox" checked={position >= 0} onChange={() => toggleHeroSlide(product.id)} disabled={busy} /><span>{product.name}</span></label>
+                  {position >= 0 && <div className="homepage-slide-order"><span>Slide {position + 1}</span><button type="button" onClick={() => moveHeroSlide(product.id, -1)} disabled={busy || position === 0} aria-label={`Move ${product.name} earlier in the slideshow`}>↑</button><button type="button" onClick={() => moveHeroSlide(product.id, 1)} disabled={busy || position === chosenHeroIds.length - 1} aria-label={`Move ${product.name} later in the slideshow`}>↓</button></div>}
+                </li>;
+              })}</ol> : <p className="homepage-product-hint">Publish a product to choose the slideshow.</p>}
+            </section>
             <div className="storefront-fields"><label className="wide"><span>Promotion text</span><input value={storefrontSettings.promotionText} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionText: event.target.value })} /></label><label><span>Promotion CTA</span><input value={storefrontSettings.promotionCtaLabel} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionCtaLabel: event.target.value })} /></label><label><span>Promotion destination</span><input value={storefrontSettings.promotionCtaHref} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionCtaHref: event.target.value })} placeholder="/shop" /></label><label><span>Hero kicker</span><input value={storefrontSettings.heroKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroKicker: event.target.value })} /></label><label><span>Hero heading</span><input value={storefrontSettings.heroHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroHeading: event.target.value })} /></label><label><span>Hero emphasis</span><input value={storefrontSettings.heroAccent} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroAccent: event.target.value })} /></label><label className="wide"><span>Hero description</span><textarea rows={3} value={storefrontSettings.heroBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroBody: event.target.value })} /></label><label><span>Collection kicker</span><input value={storefrontSettings.collectionKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionKicker: event.target.value })} /></label><label className="wide"><span>Collection heading</span><input value={storefrontSettings.collectionHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionHeading: event.target.value })} /></label><label className="wide"><span>Collection description</span><textarea rows={3} value={storefrontSettings.collectionBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionBody: event.target.value })} /></label><label><span>Detail-section kicker</span><input value={storefrontSettings.detailKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailKicker: event.target.value })} /></label><label className="wide"><span>Detail-section heading</span><input value={storefrontSettings.detailHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailHeading: event.target.value })} /></label><label className="wide"><span>Detail-section description</span><textarea rows={3} value={storefrontSettings.detailBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailBody: event.target.value })} placeholder="Leave blank to use the selected product description" /></label><label><span>Story heading</span><input value={storefrontSettings.storyHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, storyHeading: event.target.value })} /></label><label className="wide"><span>Story</span><textarea rows={4} value={storefrontSettings.storyBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, storyBody: event.target.value })} /></label><label><span>Newsletter heading</span><input value={storefrontSettings.newsletterHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, newsletterHeading: event.target.value })} /></label><label className="wide"><span>Newsletter description</span><textarea rows={3} value={storefrontSettings.newsletterBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, newsletterBody: event.target.value })} /></label></div><button className="button button-dark" onClick={saveStorefront} disabled={busy}>{busy ? "Saving…" : "Publish homepage content"}</button></section><article><div className="setting-logo razor">R</div><div><h2>Razorpay</h2><p>UPI, cards and payment verification. Add test keys first, make a complete test order, then switch to live keys.</p><span>Needs secure keys</span></div></article><article><div className="setting-logo mail">@</div><div><h2>Order email alerts</h2><p>Sends the admin an immediate paid-order email and gives the customer a confirmation copy.</p><span className={notificationConfigured ? "connected" : ""}>{notificationConfigured ? "Connected" : "Needs email connection"}</span></div></article><article><div className="setting-logo insta">◎</div><div><h2>Instagram</h2><p>Imports recent media into a private review queue. Requires an Instagram professional account and a long-lived access token.</p><span>Needs Meta connection</span></div></article><article><div className="setting-logo whats">◔</div><div><h2>WhatsApp</h2><p>Customer messages open directly to the number printed on your current product label: +91 77159 10151.</p><span className="connected">Connected</span></div></article><article><div className="setting-logo ship">↗</div><div><h2>Shipping tracking</h2><p>Add the courier, AWB number and tracking link to each order. Customers can check progress without creating an account.</p><span className="connected">Ready</span></div></article><div className="security-note"><strong>Security by design</strong><p>The shop never receives card or UPI credentials. Prices are recalculated on the server, stock is reserved before payment, successful payments are signature-verified, admin routes require the private access key, and uploaded files are validated before storage.</p></div></div>}
       </section>
     </main>

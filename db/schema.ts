@@ -69,6 +69,8 @@ export const storefrontSettings = mysqlTable("storefront_settings", {
   featuredProductId: varchar("featured_product_id", { length: 36 }).notNull().default(""),
   featuredKicker: varchar("featured_kicker", { length: 80 }).notNull().default("Just arrived"),
   featuredHeroImageUrl: varchar("featured_hero_image_url", { length: 500 }).notNull().default(""),
+  /** Comma-separated product IDs for the home-page hero slideshow, in the admin's chosen order. Empty means every live product. */
+  heroProductIds: varchar("hero_product_ids", { length: 1000 }).notNull().default(""),
   collectionKicker: varchar("collection_kicker", { length: 80 }).notNull().default("New arrival"),
   collectionHeading: varchar("collection_heading", { length: 240 }).notNull().default("Made to be noticed. Easy enough for every day."),
   collectionBody: varchar("collection_body", { length: 800 }).notNull().default("Our drops are intentionally small. Each piece is photographed honestly so you can see the colour, fall and finishing before you choose."),

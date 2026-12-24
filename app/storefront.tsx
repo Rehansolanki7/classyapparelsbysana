@@ -75,7 +75,12 @@ export default function Storefront({ product, products, categories, settings, ac
   const [sizeOpen, setSizeOpen] = useState(false);
   const [selectedSize, setSelectedSize] = useState("");
   const [selectedImage, setSelectedImage] = useState(0);
-  const [heroProductIndex, setHeroProductIndex] = useState(() => Math.max(0, products.findIndex((item) => item.id === product.id)));
+  // The admin's chosen hero products in their saved order; with none chosen, every live product rotates as before.
+  const heroSlides = useMemo(() => {
+    const chosen = settings.heroProductIds.flatMap((id) => products.find((item) => item.id === id && item.status === "active") ?? []);
+    return chosen.length ? chosen : products;
+  }, [products, settings.heroProductIds]);
+  const [heroProductIndex, setHeroProductIndex] = useState(() => Math.max(0, heroSlides.findIndex((item) => item.id === product.id)));
   const [heroSliderPaused, setHeroSliderPaused] = useState(false);
   const [heroSliderStopped, setHeroSliderStopped] = useState(false);
   const [bag, setBag] = useState<BagItem[]>([]);
@@ -92,7 +97,7 @@ export default function Storefront({ product, products, categories, settings, ac
   const sizeDialogRef = useOverlayDialog<HTMLElement>(sizeOpen, closeSizeGuide);
   const searchDialogRef = useOverlayDialog<HTMLDivElement>(searchOpen, closeSearch, "input");
 
-  const heroProduct = products[heroProductIndex] ?? product;
+  const heroProduct = heroSlides[heroProductIndex] ?? product;
   const heroGalleryImages = heroProduct.images.length ? heroProduct.images : ["/products/sea-mist-01.webp"];
   const heroImage = heroProduct.id === product.id && settings.featuredHeroImageUrl && heroGalleryImages.includes(settings.featuredHeroImageUrl)
     ? settings.featuredHeroImageUrl
@@ -108,7 +113,7 @@ export default function Storefront({ product, products, categories, settings, ac
   const styledImage = galleryImages[1] ?? coverImage;
   const resolveHomepageImage = (imageUrl: string, fallback: string) => imageUrl && galleryImages.includes(imageUrl) ? imageUrl : fallback;
   const detailPrimaryImage = resolveHomepageImage(settings.detailPrimaryImageUrl, galleryImages[2] ?? coverImage);
-  const detailSecondaryImage = resolveHomepageImage(settings.detailSecondaryImageUrl, galleryImages[4] ?? styledImage);
+  const detailSecondaryImage = resolveHomepageImage(settings.detailSecondaryImageUrl, galleryImages[4] ?? styledImage ?? "");
   const categoryCards = useMemo(() => categories.filter((category) => category.showOnHomepage).flatMap((category) => {
     const categoryProducts = products.filter((candidate) => candidate.status === "active" && (candidate.categoryId === category.id || candidate.categorySlug === category.slug));
     const image = categoryProducts[0]?.images[0];
@@ -117,10 +122,10 @@ export default function Storefront({ product, products, categories, settings, ac
   const overlayOpen = menuOpen || cartOpen || sizeOpen || searchOpen;
 
   useEffect(() => {
-    if (products.length < 2 || heroSliderPaused || heroSliderStopped || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const interval = window.setInterval(() => setHeroProductIndex((current) => (current + 1) % products.length), 5_500);
+    if (heroSlides.length < 2 || heroSliderPaused || heroSliderStopped || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const interval = window.setInterval(() => setHeroProductIndex((current) => (current + 1) % heroSlides.length), 5_500);
     return () => window.clearInterval(interval);
-  }, [heroSliderPaused, heroSliderStopped, products.length]);
+  }, [heroSliderPaused, heroSliderStopped, heroSlides.length]);
 
   useEffect(() => {
     document.body.classList.toggle("no-scroll", overlayOpen);
@@ -162,6 +167,20 @@ export default function Storefront({ product, products, categories, settings, ac
   const productMessage = `Hi Sana, I’m interested in the ${product.name}${product.color ? ` in ${product.color}` : ""}${selectedSize ? `, size ${selectedSize}` : ""}. Could you help me with sizing and availability?`;
   const sizeHelpMessage = `Hi Sana, I need help choosing a size for the ${product.name}${selectedSize ? ` in size ${selectedSize}` : ""}.`;
   const newsletterMessage = "Hi Sana, please add me to the Classy Apparels by Sana drop updates.";
+  // Category arrows only appear when the row actually scrolls, and each one is disabled at its end.
+  const [categoryScroll, setCategoryScroll] = useState({ overflow: false, canPrev: false, canNext: false });
+  useEffect(() => {
+    const track = document.getElementById("home-category-track");
+    if (!track) return;
+    const update = () => {
+      const maxScroll = track.scrollWidth - track.clientWidth;
+      setCategoryScroll({ overflow: maxScroll > 4, canPrev: track.scrollLeft > 4, canNext: track.scrollLeft < maxScroll - 4 });
+    };
+    update();
+    track.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => { track.removeEventListener("scroll", update); window.removeEventListener("resize", update); };
+  }, [categoryCards.length]);
   const wholesaleMessage = "Hi Sana, I’m interested in placing a wholesale or bulk order. Please share your wholesale prices, minimum order quantity, available styles and delivery details.";
 
   function saveBag(next: BagItem[]) {
@@ -239,9 +258,9 @@ export default function Storefront({ product, products, categories, settings, ac
           <div className="hero-image-backdrop" style={{ backgroundImage: `url(${heroImage})` }} />
           <img key={heroProduct.id} src={heroImage} alt={`${heroProduct.name}, styled view`} className="hero-image" fetchPriority="high" decoding="async" />
           <Link className="hero-card" href={`/products/${heroProduct.slug}`} aria-label={`View ${heroProduct.name}`}><span>{settings.featuredKicker}</span><strong>{heroProduct.name}</strong><small>{money(heroProduct.price)}</small></Link>
-          {products.length > 1 && <div className="hero-slider-controls" role="group" aria-label="Featured products">
-            <div><button type="button" onClick={() => setHeroProductIndex((current) => (current - 1 + products.length) % products.length)} aria-label="Show previous featured product">←</button><span aria-live={heroSliderStopped ? "polite" : "off"}>{String(heroProductIndex + 1).padStart(2, "0")} / {String(products.length).padStart(2, "0")}</span><button type="button" onClick={() => setHeroProductIndex((current) => (current + 1) % products.length)} aria-label="Show next featured product">→</button><button type="button" className="hero-slider-toggle" onClick={() => setHeroSliderStopped((current) => !current)} aria-label={heroSliderStopped ? "Play featured product slideshow" : "Pause featured product slideshow"}><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{heroSliderStopped ? <path d="M7 4v16l13-8z" /> : <path d="M6 4h4v16H6zM14 4h4v16h-4z" />}</svg></button></div>
-            {products.length <= 10 && <div className="hero-slider-dots">{products.map((item, index) => <button type="button" key={item.id} className={index === heroProductIndex ? "active" : ""} onClick={() => setHeroProductIndex(index)} aria-label={`Show ${item.name}`} aria-current={index === heroProductIndex ? "true" : undefined} />)}</div>}
+          {heroSlides.length > 1 && <div className="hero-slider-controls" role="group" aria-label="Featured products">
+            <div><button type="button" onClick={() => setHeroProductIndex((current) => (current - 1 + heroSlides.length) % heroSlides.length)} aria-label="Show previous featured product">←</button><span aria-live={heroSliderStopped ? "polite" : "off"}>{String(heroProductIndex + 1).padStart(2, "0")} / {String(heroSlides.length).padStart(2, "0")}</span><button type="button" onClick={() => setHeroProductIndex((current) => (current + 1) % heroSlides.length)} aria-label="Show next featured product">→</button><button type="button" className="hero-slider-toggle" onClick={() => setHeroSliderStopped((current) => !current)} aria-label={heroSliderStopped ? "Play featured product slideshow" : "Pause featured product slideshow"}><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{heroSliderStopped ? <path d="M7 4v16l13-8z" /> : <path d="M6 4h4v16H6zM14 4h4v16h-4z" />}</svg></button></div>
+            {heroSlides.length <= 10 && <div className="hero-slider-dots">{heroSlides.map((item, index) => <button type="button" key={item.id} className={index === heroProductIndex ? "active" : ""} onClick={() => setHeroProductIndex(index)} aria-label={`Show ${item.name}`} aria-current={index === heroProductIndex ? "true" : undefined} />)}</div>}
           </div>}
         </div>
       </section>
@@ -258,7 +277,7 @@ export default function Storefront({ product, products, categories, settings, ac
       </section>
 
       {categoryCards.length > 0 && <section className="category-showcase" aria-labelledby="category-showcase-title">
-        <div className="category-showcase-heading"><div><p className="kicker">Shop by category</p><h2 id="category-showcase-title">Find your<br /><em>kind of style.</em></h2></div><div className="category-carousel-controls"><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: -300, behavior: "smooth" })} aria-label="See previous categories">←</button><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: 300, behavior: "smooth" })} aria-label="See more categories">→</button></div></div>
+        <div className="category-showcase-heading"><div><p className="kicker">Shop by category</p><h2 id="category-showcase-title">Find your<br /><em>kind of style.</em></h2></div>{categoryScroll.overflow && <div className="category-carousel-controls"><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: -300, behavior: "smooth" })} disabled={!categoryScroll.canPrev} aria-label="See previous categories">←</button><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: 300, behavior: "smooth" })} disabled={!categoryScroll.canNext} aria-label="See more categories">→</button></div>}</div>
         <div className="category-track" id="home-category-track" tabIndex={0} aria-label="Product categories">
           {categoryCards.map((category) => <Link className="category-card" href={`/shop?category=${encodeURIComponent(category.slug)}`} key={category.id}>
             <div className="category-card-image"><img src={category.image} alt="" loading="lazy" decoding="async" /></div>
@@ -304,10 +323,10 @@ export default function Storefront({ product, products, categories, settings, ac
         </div>
       </section>
 
-      <section className="detail-story">
+      <section className={`detail-story${detailSecondaryImage ? "" : " single-image"}`}>
         <div className="detail-copy"><p className="kicker">{settings.detailKicker}</p><h2>{settings.detailHeading}</h2><p>{settings.detailBody || product.description}</p><button className="text-link" onClick={() => { setSelectedImage(Math.min(2, galleryImages.length - 1)); document.getElementById("shop")?.scrollIntoView({ behavior: "smooth" }); }}>See the close-up <Icon name="arrow" size={17} /></button></div>
         <div className="detail-image"><img src={detailPrimaryImage} alt={`${product.name}, detail view`} loading="lazy" decoding="async" /></div>
-        <div className="detail-image second"><img src={detailSecondaryImage} alt={`${product.name}, alternate detail view`} loading="lazy" decoding="async" /></div>
+        {detailSecondaryImage && <div className="detail-image second"><img src={detailSecondaryImage} alt={`${product.name}, alternate detail view`} loading="lazy" decoding="async" /></div>}
       </section>
 
       <section className="story-section" id="story">

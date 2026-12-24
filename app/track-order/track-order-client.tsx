@@ -5,6 +5,8 @@ import Link from "next/link";
 import { countryName } from "../../lib/locations";
 import { whatsappHref } from "../../lib/whatsapp";
 import { readJsonResponse } from "../../lib/http";
+import { emailProblem } from "../../lib/form-rules";
+import { cleanOrderNumber, orderNumberProblem } from "../../lib/order-number";
 import BrandLogo from "../components/brand-logo";
 
 type TrackedOrder = {
@@ -55,18 +57,28 @@ export default function TrackOrderClient({ initialOrderNumber, initialEmail = ""
   const [email, setEmail] = useState(initialEmail);
   const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [error, setError] = useState("");
+  const [orderError, setOrderError] = useState("");
+  const [emailError, setEmailError] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
+    const numberError = orderNumberProblem(orderNumber);
+    const addressError = emailProblem(email);
+    setOrderError(numberError);
+    setEmailError(addressError);
     setError("");
     setOrder(null);
+    if (numberError || addressError) {
+      document.getElementById(numberError ? "track-order-number" : "track-order-email")?.focus();
+      return;
+    }
+    setBusy(true);
     try {
       const response = await fetch("/api/orders/track", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ orderNumber, email }),
+        body: JSON.stringify({ orderNumber: cleanOrderNumber(orderNumber), email: email.trim() }),
       });
       const result = await readJsonResponse<{ order?: TrackedOrder; error?: string }>(response);
       if (!response.ok || !result.order) setError(result.error || "We couldn't find that order.");
@@ -88,12 +100,12 @@ export default function TrackOrderClient({ initialOrderNumber, initialEmail = ""
         <p className="kicker">Order updates</p>
         <h1>Track your order.</h1>
         <p>Enter the order number from your confirmation and the email used at checkout. No account or password is needed.</p>
-        <form onSubmit={submit} className="tracking-form">
-          <label><span>Order number</span><input value={orderNumber} onChange={(event) => setOrderNumber(event.target.value.toUpperCase())} placeholder="CAS1234567890" autoCapitalize="characters" required /></label>
-          <label><span>Checkout email</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" required /></label>
+        <form onSubmit={submit} className="tracking-form" noValidate>
+          <label><span>Order number</span><input id="track-order-number" value={orderNumber} onChange={(event) => setOrderNumber(event.target.value.toUpperCase())} placeholder="CAS12345678901234" autoCapitalize="characters" autoComplete="off" spellCheck={false} required aria-invalid={orderError ? true : undefined} aria-describedby={orderError ? "track-order-number-error" : undefined} />{orderError && <small id="track-order-number-error" className="form-field-error">{orderError}</small>}</label>
+          <label><span>Checkout email</span><input id="track-order-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" required aria-invalid={emailError ? true : undefined} aria-describedby={emailError ? "track-order-email-error" : undefined} />{emailError && <small id="track-order-email-error" className="form-field-error">{emailError}</small>}</label>
           <button className="button button-dark" disabled={busy}>{busy ? "Finding your order…" : "Show order status"}</button>
         </form>
-        {error && <div className="tracking-error" role="alert">{error}<a href={whatsappHref(`Hi Sana, I need help tracking order ${orderNumber || "my order"}.`)} target="_blank" rel="noreferrer">Ask Sana for help</a></div>}
+        {error && <div className="tracking-error" role="alert">{error}<a href={whatsappHref(`Hi Sana, I need help tracking order ${cleanOrderNumber(orderNumber) || "my order"}.`)} target="_blank" rel="noreferrer">Ask Sana for help</a></div>}
       </section>
 
       {order && <section className="tracking-result" aria-live="polite">
