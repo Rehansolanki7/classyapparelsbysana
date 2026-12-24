@@ -44,3 +44,20 @@ export function rejectCrossSite(request: Request) {
   }
   return null;
 }
+
+/**
+ * Only same-site paths may be used as a post-login destination. Browsers read
+ * "/\evil.com" and "/<tab>/evil.com" as "//evil.com", so a startsWith("/")
+ * check alone is an open redirect.
+ */
+export function safeReturnTo(value: unknown, fallback = "/account") {
+  if (typeof value !== "string" || !value.startsWith("/") || /[\\\u0000-\u001f\u007f]/.test(value)) return fallback;
+  try {
+    const base = "https://return-to.invalid";
+    const url = new URL(value, base);
+    // "/.//evil.com" normalises to "//evil.com", which browsers treat as another site.
+    return url.origin === base && !url.pathname.startsWith("//") ? `${url.pathname}${url.search}${url.hash}` : fallback;
+  } catch {
+    return fallback;
+  }
+}
