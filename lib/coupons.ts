@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { coupons } from "../db/schema";
 
@@ -13,4 +13,10 @@ export async function couponDiscount(codeInput: string | undefined, subtotalPais
   if (subtotalPaise < coupon.minOrderPaise) return { code, discountPaise: 0, error: `This coupon needs a minimum order of ₹${Math.ceil(coupon.minOrderPaise / 100)}.` };
   const calculated = coupon.type === "percentage" ? Math.floor(subtotalPaise * coupon.value / 100) : coupon.value;
   return { code, discountPaise: Math.max(0, Math.min(subtotalPaise, coupon.maxDiscountPaise ?? calculated, calculated)), error: "" };
+}
+
+export async function markCouponUsed(code: string | null) {
+  if (!code) return;
+  const db = getDb();
+  await db.update(coupons).set({ usageCount: sql`${coupons.usageCount} + 1`, updatedAt: sql`CURRENT_TIMESTAMP` }).where(and(eq(coupons.code, code), or(isNull(coupons.usageLimit), gt(coupons.usageLimit, coupons.usageCount))));
 }
