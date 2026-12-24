@@ -50,12 +50,13 @@ export default function ShopClient({ products, categories, settings, initialQuer
   const [hydrated, setHydrated] = useState(false);
   const closeBag = useCallback(() => setBagOpen(false), []);
   const bagDialogRef = useOverlayDialog<HTMLElement>(bagOpen, closeBag);
-  const colours = useMemo(() => [...new Set(products.map((product) => product.color.trim()).filter(Boolean))].sort(), [products]);
+  // Colours are typed in by hand ("BLACK", "Black", "black"), so list and match them ignoring case.
+  const colours = useMemo(() => [...new Map(products.map((product) => product.color.trim()).filter(Boolean).map((name) => [name.toLowerCase(), name])).values()].sort((a, b) => a.localeCompare(b)), [products]);
   const availableCategories = useMemo(() => categories.filter((category) => products.some((product) => product.categoryId === category.id)), [categories, products]);
   const visible = useMemo(() => products.filter((product) => {
     const matchesQuery = `${product.name} ${product.color} ${product.description}`.toLowerCase().includes(query.trim().toLowerCase());
     const totalStock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0);
-    const matchesColour = colour === "all" || product.color === colour;
+    const matchesColour = colour === "all" || product.color.trim().toLowerCase() === colour.toLowerCase();
     const matchesCategory = category === "all" || product.categorySlug === category;
     const matchesAvailability = availability === "all" || (availability === "in_stock" ? totalStock > 0 : totalStock === 0);
     const matchesPrice = priceLimit === "all" || product.price <= Number(priceLimit);

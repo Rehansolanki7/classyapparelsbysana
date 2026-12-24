@@ -1863,3 +1863,7 @@ footer > div:not(.footer-brand):not(.footer-bottom) { gap: 0; }
 .wishlist-grid .text-link { margin-left: 16px; }
 .admin-notice { position: sticky; top: 12px; z-index: 30; box-shadow: 0 8px 24px rgba(34, 49, 51, .12); }
 .coupon-box button:disabled { opacity: .5; cursor: not-allowed; }
+/* The counter sits on top of busy product photos, so give it its own backdrop. */
+.hero-slider-controls > div:first-child span { padding: 3px 8px; border-radius: 999px; background: rgba(251, 248, 243, .85); }
+/* Many alerts used to make the panel taller than the screen, and a fixed panel cannot be scrolled to reach them. */
+.admin-notification-panel { max-height: calc(100dvh - 130px); overflow-y: auto; overscroll-behavior: contain; }
