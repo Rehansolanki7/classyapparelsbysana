@@ -4,9 +4,13 @@ import { categories, productImages, products, productVariants } from "../../../.
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
 import { getAllProducts } from "../../../../lib/catalog";
 import { productSlug } from "../../../../lib/product-slug";
+import { saveVariantEdit } from "../../../../lib/orders";
 import { notifyRestock } from "../../../../lib/restock";
 
 const allowedStatuses = new Set(["draft", "active", "archived"]);
+
+/** Thrown inside the save transaction so every change in it is rolled back. */
+class StockChanged extends Error {}
 
 function safeImages(values: Array<string | undefined> | undefined) {
   const images = (values ?? []).filter((value): value is string => typeof value === "string" && (/^\/(media|uploads|products)\//.test(value)));
@@ -84,7 +88,7 @@ export async function PATCH(request: Request) {
     packedWeightGrams?: number;
     primaryImage?: string;
     images?: string[];
-    variants?: Array<{ id: number; stock: number; active?: boolean }>;
+    variants?: Array<{ id: number; stock: number; active?: boolean; /** The stock the form showed when it was opened. */ expectedStock?: number }>;
   };
   if (payload.action === "reorder") {
     const rawOrderedIds = Array.isArray(payload.orderedIds) ? payload.orderedIds : [];
@@ -141,6 +145,7 @@ export async function PATCH(request: Request) {
     id: Number(variant.id),
     stock: Math.max(0, Math.min(9999, Math.floor(Number(variant.stock) || 0))),
     active: variant.active !== false,
+    expectedStock: typeof variant.expectedStock === "number" && Number.isInteger(variant.expectedStock) ? variant.expectedStock : undefined,
   }));
   if (variantUpdates.some((variant) => !Number.isInteger(variant.id) || !existingVariantMap.has(variant.id))) {
     return Response.json({ error: "One of the product variants is invalid." }, { status: 400 });
@@ -150,11 +155,13 @@ export async function PATCH(request: Request) {
   const restockedVariantIds = variantUpdates
     .filter((variant) => {
       const before = existingVariantMap.get(variant.id)!;
-      return before.stock <= 0 && variant.stock > 0 && variant.active;
+      // An unedited stock number is not a restock, even if sales have since emptied the shelf.
+      const stockEdited = variant.expectedStock === undefined || variant.stock !== variant.expectedStock;
+      return stockEdited && before.stock <= 0 && variant.stock > 0 && variant.active;
     })
     .map((variant) => variant.id);
 
-  await db.transaction(async (tx) => {
+  const stockConflict = await db.transaction(async (tx) => {
     await tx.update(products).set({
       name,
       slug,
@@ -179,7 +186,9 @@ export async function PATCH(request: Request) {
     if (!hasSizes) {
       const oneSizeVariant = existingVariants.find((variant) => variant.size === "One size");
       if (oneSizeVariant) {
-        await tx.update(productVariants).set({ stock: oneSizeStock, active: true }).where(and(eq(productVariants.id, oneSizeVariant.id), eq(productVariants.productId, existing.id)));
+        const submitted = variantUpdates.find((variant) => variant.id === oneSizeVariant.id);
+        const saved = await saveVariantEdit(tx, { id: oneSizeVariant.id, productId: existing.id, stock: oneSizeStock, active: true, expectedStock: submitted?.expectedStock });
+        if (!saved) throw new StockChanged();
       } else {
         await tx.insert(productVariants).values({ productId: existing.id, size: "One size", sku: `CAS-${existing.id.slice(0, 6).toUpperCase()}-ONE-SIZE`, stock: oneSizeStock, active: true });
       }
@@ -191,10 +200,7 @@ export async function PATCH(request: Request) {
       }
       for (const variant of variantUpdates) {
         if (existingVariantMap.get(variant.id)?.size === "One size") continue;
-        await tx
-          .update(productVariants)
-          .set({ stock: variant.stock, active: variant.active })
-          .where(and(eq(productVariants.id, variant.id), eq(productVariants.productId, existing.id)));
+        if (!(await saveVariantEdit(tx, { ...variant, productId: existing.id }))) throw new StockChanged();
       }
     }
 
@@ -203,7 +209,13 @@ export async function PATCH(request: Request) {
       const alt = payload.name?.trim().slice(0, 120) || "Product image";
       await tx.insert(productImages).values(images.map((url, position) => ({ productId: existing.id, url, alt: `${alt}, view ${position + 1}`, position })));
     }
+  }).then(() => false, (error: unknown) => {
+    if (error instanceof StockChanged) return true;
+    throw error;
   });
+  if (stockConflict) {
+    return Response.json({ error: "Stock changed since you opened this product (a sale or another edit). Nothing was saved. Reload the page and enter the stock again." }, { status: 409 });
+  }
   await notifyRestock(restockedVariantIds);
   const savedVariants = await db.select({ id: productVariants.id, size: productVariants.size, sku: productVariants.sku, stock: productVariants.stock, active: productVariants.active }).from(productVariants).where(eq(productVariants.productId, existing.id)).orderBy(productVariants.id);
   const visibleVariants = hasSizes ? savedVariants.filter((variant) => variant.size !== "One size" || variant.active) : savedVariants.filter((variant) => variant.size === "One size");

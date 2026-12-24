@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { constantTimeEqual, hmacSha256Hex, rejectCrossSite } from "../lib/security";
+import LoginPage from "../app/login/page";
+import { constantTimeEqual, hmacSha256Hex, isInternalPath, rejectCrossSite } from "../lib/security";
 
 test("HMAC generation and constant-time comparison match known SHA-256 output", async () => {
   const signature = await hmacSha256Hex("key", "The quick brown fox jumps over the lazy dog");
@@ -22,4 +23,23 @@ test("the customer storefront never exposes an admin navigation link", async () 
   const root = new URL("../", import.meta.url);
   const storefront = await readFile(new URL("app/storefront.tsx", root), "utf8");
   assert.doesNotMatch(storefront, /href=["']\/admin(?:["'?]|\/)/);
+});
+
+test("only plain same-site paths are accepted as redirect targets", () => {
+  for (const safe of ["/", "/account", "/shop?size=m", "/products/sea-mist#reviews"]) assert.equal(isInternalPath(safe), true, safe);
+  // Browsers read a backslash as a slash and drop tabs and newlines, so these all become //evil.example.
+  for (const unsafe of ["//evil.example", "/\\evil.example", "/\t/evil.example", "/\n/evil.example", "/ /evil.example", "/\u0000/evil.example", "https://evil.example", "javascript:alert(1)", "evil.example", ""]) {
+    assert.equal(isInternalPath(unsafe), false, JSON.stringify(unsafe));
+  }
+});
+
+test("the sign-in page only passes a safe return_to on to the browser", async () => {
+  const returnToFor = async (value: unknown) => {
+    const page = await LoginPage({ searchParams: Promise.resolve({ return_to: value as string }) });
+    return (page.props as { returnTo: string }).returnTo;
+  };
+  assert.equal(await returnToFor("/checkout?x=1"), "/checkout?x=1");
+  for (const unsafe of ["/\\evil.example", "/\t/evil.example", "//evil.example", "https://evil.example", ["/shop", "/cart"], undefined]) {
+    assert.equal(await returnToFor(unsafe), "/account", JSON.stringify(unsafe));
+  }
 });

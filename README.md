@@ -55,6 +55,7 @@ The local fallback catalogue is disabled by default. Keep `ALLOW_CATALOG_FALLBAC
 - `UPLOAD_DIR` and `UPLOAD_PUBLIC_PATH` for product media.
 - Razorpay credentials and webhook secret.
 - Optional Instagram and analytics integration values.
+- Optional `TRUSTED_PROXY_HOPS` (default `1`): how many proxies in front of the app append to `X-Forwarded-For`. Rate limits use the address that many places from the right, because anything further left is typed by the visitor. Set `2` when a CDN sits in front of the host's proxy. Too low and every visitor shares one limit (the proxy's address); too high and visitors can pick their own address.
 
 Do not copy production values into this repository. Use the deployment provider's secret/environment-variable manager.
 

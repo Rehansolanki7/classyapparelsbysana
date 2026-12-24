@@ -8,7 +8,7 @@ class InventoryConflict extends Error {}
 class CouponConflict extends Error {}
 class CancelledCheckoutConflict extends Error {}
 
-function affected(result: unknown) {
+export function affected(result: unknown) {
   return Number((result as Array<{ affectedRows?: number }>)[0]?.affectedRows ?? 0);
 }
 
@@ -242,4 +242,28 @@ export async function releaseExpiredReservations(limit = 30) {
   let released = 0;
   for (const order of expired) if (await cancelPendingOrderAndRelease(order.id, false, true)) released += 1;
   return released;
+}
+
+type VariantEdit = { id: number; productId: string; stock: number; active: boolean; expectedStock?: number };
+
+/**
+ * Saves one variant from the admin product form without undoing sales made while
+ * the form was open. `expectedStock` is the stock the admin saw when they opened it.
+ * - Number not edited: live stock is left alone and only `active` is written.
+ * - Number edited: written only if live stock still equals what the admin saw.
+ * - No `expectedStock` (an older form): the number is written as given.
+ * Returns false, writing nothing, when stock moved under an edited number.
+ */
+export async function saveVariantEdit(executor: Pick<ReturnType<typeof getDb>, "update">, edit: VariantEdit) {
+  const variant = and(eq(productVariants.id, edit.id), eq(productVariants.productId, edit.productId));
+  if (edit.expectedStock === undefined) {
+    await executor.update(productVariants).set({ stock: edit.stock, active: edit.active }).where(variant);
+    return true;
+  }
+  if (edit.stock === edit.expectedStock) {
+    await executor.update(productVariants).set({ active: edit.active }).where(variant);
+    return true;
+  }
+  const written = await executor.update(productVariants).set({ stock: edit.stock, active: edit.active }).where(and(variant, eq(productVariants.stock, edit.expectedStock)));
+  return affected(written) === 1;
 }

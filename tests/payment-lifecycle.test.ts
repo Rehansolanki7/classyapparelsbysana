@@ -68,3 +68,9 @@ test("unpaid checkouts are not customer orders and are scrubbed before short ret
   assert.match(retention, /UNPAID_CHECKOUT_RETENTION_DAYS = 4/);
   assert.match(retention, /cancelPendingOrderAndRelease\(order\.id, false, true\)/);
 });
+
+test("cancelling an unpaid order releases its reservation whether the payment is pending or failed", async () => {
+  const adminOrders = await readFile(new URL("../app/api/admin/orders/route.ts", import.meta.url), "utf8");
+  // A payment-failed order still holds its reservation, so a plain status update would leak the reserved units.
+  assert.match(adminOrders, /payload\.status === "cancelled" && \(order\.status === "pending_payment" \|\| order\.status === "payment_failed"\)\) \{\s*await cancelPendingOrderAndRelease\(order\.id, false, true\);/);
+});

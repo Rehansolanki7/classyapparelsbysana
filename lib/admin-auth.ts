@@ -1,10 +1,6 @@
 import { currentUser, isAdmin } from "./auth";
 import { rejectCrossSite } from "./security";
 
-export function primaryAdminEmail() {
-  return (process.env.ORDER_NOTIFICATION_EMAIL ?? process.env.OWNER_EMAIL ?? "shop@classyapparelsbysana.com").trim().toLowerCase();
-}
-
 export async function adminUserFromRequest() {
   const user = await currentUser();
   return isAdmin(user) ? user : null;

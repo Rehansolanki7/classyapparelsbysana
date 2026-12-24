@@ -78,7 +78,7 @@ export async function PATCH(request: Request) {
   if (payload.status === "cancelled" && order.paymentStatus === "captured") {
     return Response.json({ error: "Use the refund action for a paid order so the customer is refunded safely." }, { status: 400 });
   }
-  if (payload.status === "cancelled" && order.status === "pending_payment") {
+  if (payload.status === "cancelled" && (order.status === "pending_payment" || order.status === "payment_failed")) {
     await cancelPendingOrderAndRelease(order.id, false, true);
     return Response.json({ ok: true });
   }
