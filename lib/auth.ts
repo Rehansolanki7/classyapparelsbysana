@@ -5,7 +5,6 @@ import { cookies } from "next/headers";
 import { getDb } from "../db";
 import { emailOtps, users } from "../db/schema";
 import { mailConfigured, sendLoginCodeEmail } from "./email";
-import { affected } from "./orders";
 import { hashPassword, passwordProblem, verifyPassword } from "./passwords";
 
 export type AppUser = {
@@ -90,7 +89,7 @@ export async function requestEmailCode(emailInput: string, purpose: EmailCodePur
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address");
   const db = getDb();
   const tenMinutesAgo = dbTime(new Date(Date.now() - 10 * 60 * 1000));
-  const recent = await db.select({ id: emailOtps.id }).from(emailOtps).where(and(eq(emailOtps.email, email), eq(emailOtps.purpose, purpose), gt(emailOtps.createdAt, tenMinutesAgo))).orderBy(desc(emailOtps.id)).limit(4);
+  const recent = await db.select({ id: emailOtps.id }).from(emailOtps).where(and(eq(emailOtps.email, email), gt(emailOtps.createdAt, tenMinutesAgo))).orderBy(desc(emailOtps.id)).limit(4);
   if (recent.length >= 3) throw new Error("Too many codes were requested. Please wait 10 minutes.");
   const code = randomInt(100000, 1000000).toString();
   const inserted = await db.insert(emailOtps).values({
@@ -114,16 +113,13 @@ async function consumeEmailCode(emailInput: string, codeInput: string, purpose: 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) throw new Error("Enter your email and the 6-digit code");
   const db = getDb();
   const [otp] = await db.select().from(emailOtps).where(and(eq(emailOtps.email, email), eq(emailOtps.purpose, purpose), isNull(emailOtps.usedAt), gt(emailOtps.expiresAt, dbTime()), lt(emailOtps.attempts, 5))).orderBy(desc(emailOtps.id)).limit(1);
-  const expired = () => new Error("This code has expired. Request a new one.");
-  if (!otp) throw expired();
-  // Take one attempt in the database before comparing, so parallel guesses cannot exceed the limit of 5.
-  const claimed = await db.update(emailOtps).set({ attempts: sql`${emailOtps.attempts} + 1` }).where(and(eq(emailOtps.id, otp.id), isNull(emailOtps.usedAt), lt(emailOtps.attempts, 5)));
-  if (affected(claimed) !== 1) throw expired();
-  if (!sameSecret(otp.codeHash, codeHash(email, code))) throw new Error("That code is not correct. Please try again.");
+  if (!otp) throw new Error("This code has expired. Request a new one.");
+  if (!sameSecret(otp.codeHash, codeHash(email, code))) {
+    await db.update(emailOtps).set({ attempts: sql`${emailOtps.attempts} + 1` }).where(eq(emailOtps.id, otp.id));
+    throw new Error("That code is not correct. Please try again.");
+  }
   const now = dbTime();
-  // Only one caller can flip used_at from NULL, so a code can never be accepted twice.
-  const used = await db.update(emailOtps).set({ usedAt: now }).where(and(eq(emailOtps.id, otp.id), isNull(emailOtps.usedAt)));
-  if (affected(used) !== 1) throw expired();
+  await db.update(emailOtps).set({ usedAt: now }).where(eq(emailOtps.id, otp.id));
   return { email, now };
 }
 

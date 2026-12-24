@@ -4,7 +4,6 @@ import { productImages, products } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
 import { currentUser } from "../../../../lib/auth";
 import { recordEvent } from "../../../../lib/logging";
-import { isInternalPath } from "../../../../lib/security";
 import { defaultStorefrontSettings, getStorefrontSettings, saveStorefrontSettings, type StorefrontSettings } from "../../../../lib/storefront-settings";
 
 const limits: Record<keyof StorefrontSettings, number> = {
@@ -38,6 +37,10 @@ function clean(value: unknown, maximum: number) {
   return typeof value === "string" ? value.trim().replace(/[<>]/g, "").slice(0, maximum) : "";
 }
 
+function isInternalDestination(value: string) {
+  return value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") && !/\s/.test(value);
+}
+
 export async function GET(request: Request) {
   const rejected = await rejectUnlessAdmin(request);
   if (rejected) return rejected;
@@ -50,7 +53,7 @@ export async function PATCH(request: Request) {
   try {
     const payload = await request.json() as Partial<StorefrontSettings>;
     const settings = Object.fromEntries(Object.entries(limits).map(([key, maximum]) => [key, clean(payload[key as keyof StorefrontSettings], maximum) || defaultStorefrontSettings[key as keyof StorefrontSettings]])) as StorefrontSettings;
-    if (!isInternalPath(settings.promotionCtaHref)) {
+    if (!isInternalDestination(settings.promotionCtaHref)) {
       return Response.json({ error: "Promotion links must stay on this website (for example, /shop)." }, { status: 400 });
     }
     if (settings.featuredProductId) {

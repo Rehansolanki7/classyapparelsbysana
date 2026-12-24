@@ -44,12 +44,3 @@ export function rejectCrossSite(request: Request) {
   }
   return null;
 }
-
-/**
- * True only for a plain path on this site. Browsers read a backslash as a slash and
- * drop tabs and newlines inside a URL, so "/\evil.example" and "/<tab>/evil.example"
- * would otherwise become "//evil.example", a link to another website.
- */
-export function isInternalPath(value: string) {
-  return value.startsWith("/") && !value.startsWith("//") && !/[\\\s\u0000-\u001f\u007f]/.test(value);
-}
