@@ -85,6 +85,9 @@ test("admin can choose homepage categories and mark products as no-size", async 
   assert.match(shop, /Free-size · no size needed/);
   assert.match(checkout, /No size needed/);
   assert.match(product, /Free-size \/ unstitched piece/);
-  assert.match(storefront, /variant\.active && variant\.stock > 0/);
+  // Sold-out sizes stay visible but disabled; only in-stock sizes can be added to the bag.
+  assert.match(storefront, /sizeVariants = product\.variants\.filter\(\(variant\) => variant\.active\)/);
+  assert.match(storefront, /sizes = sizeVariants\.filter\(\(variant\) => variant\.stock > 0\)/);
+  assert.match(storefront, /disabled=\{variant\.stock <= 0\}/);
   assert.match(product, /variant\.active && variant\.stock > 0/);
 });

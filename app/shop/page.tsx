@@ -15,5 +15,5 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const params = await searchParams;
   const [catalog, settings, categories] = await Promise.all([getAllProducts(), getStorefrontSettings(), getManagedCategories()]);
   const products = catalog.filter((product) => product.status === "active");
-  return <ShopClient key={`${params.category ?? "all"}:${params.q ?? ""}`} products={products} categories={categories} settings={settings} initialQuery={(params.q ?? "").slice(0, 100)} initialCategorySlug={(params.category ?? "").slice(0, 100)} initialBagOpen={params.bag === "open"} />;
+  return <ShopClient products={products} categories={categories} settings={settings} initialQuery={(params.q ?? "").slice(0, 100)} initialCategorySlug={(params.category ?? "").slice(0, 100)} initialBagOpen={params.bag === "open"} />;
 }

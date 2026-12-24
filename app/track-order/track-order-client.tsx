@@ -33,6 +33,14 @@ const steps = [
   { key: "delivered", label: "Delivered", copy: "The order has reached its destination." },
 ];
 
+const sideStatuses: Record<string, { title: string; detail: string }> = {
+  cancelled: { title: "Order cancelled", detail: "This order is no longer active." },
+  payment_failed: { title: "Payment not completed", detail: "The payment was not completed." },
+  pending_payment: { title: "Payment pending", detail: "We are still waiting for the payment to be confirmed." },
+  refund_pending: { title: "Refund requested", detail: "Your refund is being processed." },
+  refunded: { title: "Refunded", detail: "This order has been refunded." },
+};
+
 function money(paise: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
 }
@@ -42,9 +50,9 @@ function date(value: string | null) {
   return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" }).format(new Date(value));
 }
 
-export default function TrackOrderClient({ initialOrderNumber }: { initialOrderNumber: string }) {
+export default function TrackOrderClient({ initialOrderNumber, initialEmail = "" }: { initialOrderNumber: string; initialEmail?: string }) {
   const [orderNumber, setOrderNumber] = useState(initialOrderNumber.toUpperCase());
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail);
   const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -71,7 +79,7 @@ export default function TrackOrderClient({ initialOrderNumber }: { initialOrderN
   }
 
   const currentIndex = order ? steps.findIndex((step) => step.key === order.status) : -1;
-  const exceptional = order && ["cancelled", "payment_failed"].includes(order.status);
+  const exceptional = order ? sideStatuses[order.status] : undefined;
 
   return (
     <main className="tracking-page">
@@ -89,8 +97,8 @@ export default function TrackOrderClient({ initialOrderNumber }: { initialOrderN
       </section>
 
       {order && <section className="tracking-result" aria-live="polite">
-        <div className="tracking-summary"><div><p className="kicker">{order.orderNumber}</p><h2>{exceptional ? (order.status === "cancelled" ? "Order cancelled" : "Payment not completed") : `Hello ${order.customerName.split(" ")[0]}, here’s the latest.`}</h2><p>Placed {date(order.createdAt)} · Delivery to {order.city}, {order.state} {order.postalCode}, {countryName(order.countryCode)}</p></div><strong>{money(order.totalPaise)}</strong></div>
-        {exceptional ? <div className="tracking-exception"><strong>{order.status === "cancelled" ? "This order is no longer active." : "The payment was not completed."}</strong><p>Please message Sana if you believe this status is incorrect.</p></div> : <div className="tracking-timeline">{steps.map((step, index) => <div key={step.key} className={index <= currentIndex ? "complete" : ""}><span>{index < currentIndex ? "✓" : index + 1}</span><div><strong>{step.label}</strong><p>{step.copy}</p>{step.key === "shipped" && order.shippedAt && <small>{date(order.shippedAt)}</small>}{step.key === "delivered" && order.deliveredAt && <small>{date(order.deliveredAt)}</small>}</div></div>)}</div>}
+        <div className="tracking-summary"><div><p className="kicker">{order.orderNumber}</p><h2>{exceptional ? exceptional.title : `Hello ${order.customerName.split(" ")[0]}, here’s the latest.`}</h2><p>Placed {date(order.createdAt)} · Delivery to {order.city}, {order.state} {order.postalCode}, {countryName(order.countryCode)}</p></div><strong>{money(order.totalPaise)}</strong></div>
+        {exceptional ? <div className="tracking-exception"><strong>{exceptional.detail}</strong><p>Please message Sana if you believe this status is incorrect.</p></div> : <div className="tracking-timeline">{steps.map((step, index) => <div key={step.key} className={index <= currentIndex ? "complete" : ""}><span>{index < currentIndex || (order.status === "delivered" && index === currentIndex) ? "✓" : index + 1}</span><div><strong>{step.label}</strong><p>{step.copy}</p>{step.key === "shipped" && order.shippedAt && <small>{date(order.shippedAt)}</small>}{step.key === "delivered" && order.deliveredAt && <small>{date(order.deliveredAt)}</small>}</div></div>)}</div>}
         {order.status === "shipped" && (order.courierName || order.trackingNumber || order.trackingUrl) && <div className="courier-card"><div><span>Courier</span><strong>{order.courierName || "Shipping partner"}</strong></div><div><span>Tracking number</span><strong>{order.trackingNumber || "Updating shortly"}</strong></div>{order.trackingUrl && <a className="button button-dark" href={order.trackingUrl} target="_blank" rel="noreferrer">Track with courier →</a>}</div>}
         <div className="tracking-items"><h3>Order contents</h3>{order.items.map((item, index) => <div key={`${item.productName}-${item.size}-${index}`}><span>{item.productName}<small>Size {item.size} · Qty {item.quantity}</small></span><strong>{money(item.totalPaise)}</strong></div>)}</div>
       </section>}

@@ -107,6 +107,8 @@ const MIN_IMAGE_EDGE = 1200;
 const HANDLING_FEE_RUPEES = 50;
 const SIMPLE_SHIPPING_WEIGHT_LIMIT_GRAMS = 5_000;
 const LOW_STOCK_THRESHOLD = 5;
+// The server may already have acted when the reply is lost, so money actions must not invite a blind retry.
+const MONEY_ERROR = "Something went wrong and the result is unknown. Check the order and Razorpay before trying again.";
 
 function zoneLabel(zone: ShippingZone) {
   return zone === "mumbai_local" ? "Mumbai" : zone === "maharashtra" ? "Maharashtra" : "Rest of India";
@@ -422,7 +424,6 @@ export default function AdminDashboard({
   }, [hasUnsavedChanges]);
 
   useEffect(() => {
-    if (tab !== "overview") return;
     let active = true;
     async function refreshOrders() {
       try {
@@ -432,7 +433,11 @@ export default function AdminDashboard({
         if (!active || !result.orders) return;
         setOrders((current) => {
           const incoming = new Map(result.orders!.map((order) => [order.id, order]));
-          const merged = current.map((order) => incoming.has(order.id) ? incoming.get(order.id)! : order);
+          // Only status fields are refreshed: courier and tracking edits live in this same state and must not be overwritten.
+          const merged = current.map((order) => {
+            const fresh = tab !== "orders" ? incoming.get(order.id) : undefined;
+            return fresh ? { ...order, status: fresh.status, paymentStatus: fresh.paymentStatus, adminNotificationStatus: fresh.adminNotificationStatus } : order;
+          });
           const known = new Set(current.map((order) => order.id));
           return [...result.orders!.filter((order) => !known.has(order.id)), ...merged].slice(0, orderLimit);
         });
@@ -453,6 +458,14 @@ export default function AdminDashboard({
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
   }, [notificationsOpen]);
 
+  // A dropped connection or an HTML error page must never leave "busy" stuck, which would disable every button until a reload.
+  function guard<Args extends unknown[]>(action: (...args: Args) => Promise<void>, message = "We could not reach the server. Check your connection and try again.") {
+    return async (...args: Args) => {
+      try { await action(...args); }
+      catch { setNotice(message); setBusy(false); }
+    };
+  }
+
   function confirmDiscardChanges() {
     return !hasUnsavedChanges || window.confirm("You have unsaved changes. Discard them?");
   }
@@ -465,6 +478,7 @@ export default function AdminDashboard({
   }
 
   function selectProduct(id: string) {
+    if (id === selectedId && draft) return;
     if (id !== selectedId && !confirmDiscardChanges()) return;
     const product = products.find((item) => item.id === id) ?? null;
     setSelectedId(id);
@@ -596,15 +610,16 @@ export default function AdminDashboard({
     setDraft({ ...draft, images: draft.images.filter((_, imageIndex) => imageIndex !== index) });
   }
 
-  async function addProduct() {
+  const addProduct = guard(async () => {
     if (!confirmDiscardChanges()) return;
     setBusy(true);
     const response = await fetch("/api/admin/products", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Untitled product" }) });
     if (response.ok) window.location.reload();
     else { setNotice("Could not create a new draft"); setBusy(false); }
-  }
+  });
 
   function selectCoupon(id: string) {
+    if (id === selectedCouponId) return;
     if (id !== selectedCouponId && !confirmDiscardChanges()) return;
     const coupon = coupons.find((item) => item.id === id);
     if (!coupon) return;
@@ -788,7 +803,7 @@ export default function AdminDashboard({
     if (saved) setProductOrderMode("custom");
   }
 
-  async function saveCoupon() {
+  const saveCoupon = guard(async () => {
     setBusy(true);
     setNotice("");
     const payload = {
@@ -823,9 +838,9 @@ export default function AdminDashboard({
       setNotice(couponDraft.id ? "Coupon updated." : "Coupon created and ready to use.");
     }
     setBusy(false);
-  }
+  });
 
-  async function deleteCoupon() {
+  const deleteCoupon = guard(async () => {
     if (!couponDraft.id || !window.confirm(`Delete coupon ${couponDraft.code || "this coupon"}? This cannot be undone.`)) return;
     setBusy(true);
     setNotice("");
@@ -851,9 +866,9 @@ export default function AdminDashboard({
       setNotice("Coupon deleted.");
     }
     setBusy(false);
-  }
+  });
 
-  async function syncInstagram() {
+  const syncInstagram = guard(async () => {
     setBusy(true);
     setNotice("");
     const response = await fetch("/api/admin/instagram", { method: "POST" });
@@ -866,9 +881,9 @@ export default function AdminDashboard({
       setNotice(`${result.imported ?? 0} new post${result.imported === 1 ? "" : "s"} added to the review queue.`);
     }
     setBusy(false);
-  }
+  });
 
-  async function reviewImport(id: number, action: "create_draft" | "ignore") {
+  const reviewImport = guard(async (id: number, action: "create_draft" | "ignore") => {
     setBusy(true);
     setNotice("");
     const response = await fetch("/api/admin/imports", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action }) });
@@ -879,7 +894,7 @@ export default function AdminDashboard({
       setNotice(action === "ignore" ? "Post ignored." : "Draft created. Open Products to add price, sizes and stock.");
     }
     setBusy(false);
-  }
+  });
 
   function updateOrderDraft(id: string, patch: Partial<OrderItem>) {
     setOrders((current) => current.map((order) => order.id === id ? { ...order, ...patch } : order));
@@ -979,16 +994,16 @@ export default function AdminDashboard({
     }
   }
 
-  async function changeLegalHold(order: OrderItem, legalHold: boolean) {
+  const changeLegalHold = guard(async (order: OrderItem, legalHold: boolean) => {
     setBusy(true); setNotice("");
     const response = await fetch("/api/admin/orders", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...order, legalHold }) });
     const result = await response.json() as { error?: string };
     if (!response.ok) setNotice(result.error || "Could not update the legal-hold setting.");
     else { setOrders((current) => current.map((item) => item.id === order.id ? { ...item, legalHold } : item)); setNotice(legalHold ? "Legal hold enabled. Retention cleanup will skip this order." : "Legal hold removed."); }
     setBusy(false);
-  }
+  });
 
-  async function resendOrderAlert(id: string) {
+  const resendOrderAlert = guard(async (id: string) => {
     setBusy(true);
     setNotice("");
     const response = await fetch("/api/admin/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action: "resend_notification" }) });
@@ -998,9 +1013,9 @@ export default function AdminDashboard({
       setNotice("Order email alert sent.");
     } else setNotice(result.error || "Could not send the order alert");
     setBusy(false);
-  }
+  });
 
-  async function reconcileOrder(id: string) {
+  const reconcileOrder = guard(async (id: string) => {
     setBusy(true);
     setNotice("");
     const response = await fetch("/api/admin/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action: "reconcile_payment" }) });
@@ -1011,9 +1026,9 @@ export default function AdminDashboard({
       setNotice(result.message || (result.paymentStatus === "captured" ? "Captured payment reconciled." : "No captured payment was found."));
     }
     setBusy(false);
-  }
+  }, MONEY_ERROR);
 
-  async function refundOrder(id: string) {
+  const refundOrder = guard(async (id: string) => {
     if (!window.confirm("Cancel this paid order and issue a full Razorpay refund? The order will not be restocked until Razorpay confirms the refund.")) return;
     setBusy(true); setNotice("");
     const response = await fetch("/api/admin/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action: "refund", reason: "Customer cancellation", restock: true }) });
@@ -1021,7 +1036,7 @@ export default function AdminDashboard({
     if (!response.ok) setNotice(result.error || "Could not create the refund");
     else { setOrders((current) => current.map((order) => order.id === id ? { ...order, status: result.status ?? "refund_pending", paymentStatus: result.status === "refunded" ? "refunded" : order.paymentStatus } : order)); setNotice(result.status === "refunded" ? "Refund completed and stock was returned." : "Refund requested. Check Razorpay for its final status."); }
     setBusy(false);
-  }
+  }, MONEY_ERROR);
 
   async function saveStorefront() {
     setBusy(true); setNotice("");
@@ -1120,14 +1135,14 @@ export default function AdminDashboard({
     <main className="admin-shell">
       {adminMenuOpen && <><button className="admin-menu-backdrop" aria-label="Close Admin menu" onClick={closeAdminMenu} /><aside id="admin-mobile-menu" ref={adminMenuDialogRef} className="admin-mobile-drawer" role="dialog" aria-modal="true" aria-labelledby="admin-mobile-menu-title" tabIndex={-1}><div className="admin-mobile-drawer-header"><div><span id="admin-mobile-menu-title">Admin menu</span><small>Classy Apparels</small></div><button type="button" className="admin-mobile-menu-close" data-admin-menu-close onClick={closeAdminMenu}>Close</button></div><nav aria-label="Admin sections">{nav.map((item) => <button key={item.id} className={tab === item.id ? "active" : ""} onClick={() => changeMobileTab(item.id)}><span>{item.label}</span>{item.count !== undefined && <small>{item.count}</small>}</button>)}</nav><div className="admin-mobile-drawer-user"><span>{(user.name || user.email).slice(0, 1).toUpperCase()}</span><div><strong>{user.name || user.email}</strong><small>{user.email}</small></div><a href={signOutPath}>Sign out</a></div></aside></>}
       <aside className="admin-sidebar">
-        <Link className="admin-brand" href="/"><span>Classy Apparels</span></Link>
-        <nav>{nav.map((item) => <button key={item.id} className={tab === item.id ? "active" : ""} onClick={() => changeTab(item.id)}><span>{item.label}</span>{item.count !== undefined && <small>{item.count}</small>}</button>)}</nav>
+        <Link className="admin-brand" href="/" onClick={(event) => { if (!confirmDiscardChanges()) event.preventDefault(); }}><span>Classy Apparels</span></Link>
+        <nav>{nav.map((item) => <button key={item.id} className={tab === item.id ? "active" : ""} aria-current={tab === item.id ? "page" : undefined} onClick={() => changeTab(item.id)}><span>{item.label}</span>{item.count !== undefined && <small>{item.count}</small>}</button>)}</nav>
         <div className="admin-user"><span>{(user.name || user.email).slice(0, 1).toUpperCase()}</span><div><strong>{user.name || user.email}</strong><small>{user.email}</small></div><a href={signOutPath}>Sign out</a></div>
       </aside>
 
       <section className="admin-main">
         <header className="admin-topbar"><div><p className="kicker">Sana’s private workspace</p><h1>{nav.find((item) => item.id === tab)?.label}</h1>{hasUnsavedChanges && <span className="admin-unsaved">Unsaved changes</span>}</div><div><div className="admin-notification-wrap" ref={notificationRef}><button type="button" className={`admin-notification-button${notificationCount ? " has-notifications" : ""}`} onClick={() => setNotificationsOpen((current) => !current)} aria-label={notificationCount ? `${notificationCount} notifications` : "Notifications"} aria-expanded={notificationsOpen} aria-controls="admin-notification-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>{notificationCount > 0 && <span>{notificationCount > 9 ? "9+" : notificationCount}</span>}</button>{notificationsOpen && <div id="admin-notification-panel" className="admin-notification-panel" role="dialog" aria-label="Notifications"><div className="admin-notification-heading"><strong>Notifications</strong><small>{notificationCount ? `${notificationCount} need attention` : "All clear"}</small></div>{paidOrderAlerts.length > 0 && <div className="admin-notification-group"><p>Orders</p>{paidOrderAlerts.map((order) => <button type="button" className="admin-notification-item" key={order.id} onClick={() => { setOrderFilter("to_pack"); if (changeTab("orders")) setNotificationsOpen(false); }}><span className="admin-notification-icon payment">✓</span><span><strong>{order.orderNumber}</strong><small>Payment received from {order.customerName} · {rupees(order.totalPaise / 100)}</small></span></button>)}</div>}{lowStockProducts.length > 0 && <div className="admin-notification-group"><p>Inventory</p>{lowStockProducts.map(({ product, stock }) => <button type="button" className="admin-notification-item" key={product.id} onClick={() => openProduct(product.id)}><span className="admin-notification-icon stock">!</span><span><strong>{product.name}</strong><small>{stock === 0 ? "Out of stock" : `${stock} left`} · Restock needed</small></span></button>)}</div>}{notificationCount === 0 && <p className="admin-notification-empty">No new notifications.</p>}</div>}</div><button type="button" className="admin-mobile-menu" aria-expanded={adminMenuOpen} aria-controls="admin-mobile-menu" onClick={() => setAdminMenuOpen(true)}><span aria-hidden="true">☰</span> Menu</button><Link className="admin-view-store" href="/" target="_blank">View store ↗</Link>{tab === "products" && <button className="button button-dark" onClick={addProduct} disabled={busy}>+ New product</button>}{tab === "coupons" && <button className="button button-dark" onClick={addCoupon} disabled={busy}>+ New coupon</button>}</div></header>
-        {notice && <div className={`admin-notice${Object.keys(productErrors).length ? " error" : ""}`} role={Object.keys(productErrors).length ? "alert" : "status"}>{notice}<button onClick={() => setNotice("")}>×</button></div>}
+        {notice && <div className={`admin-notice${Object.keys(productErrors).length ? " error" : ""}`} role={Object.keys(productErrors).length ? "alert" : "status"}>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
         {tab === "overview" && <div className="admin-overview">
           <div className="metric-grid"><article><span>Products</span><strong>{products.length}</strong><small>{products.filter((item) => item.status === "active").length} live</small></article><article><span>Units in stock</span><strong>{totalStock}</strong><small>Across every size</small></article><article><span>Shipping setup</span><strong>{productsMissingShippingWeight}</strong><small>{productsMissingShippingWeight ? "live product(s) need packed weight" : "Every live product is weighted"}</small></article><article><span>Captured revenue</span><strong>{rupees(revenue)}</strong><small>{paidOrders.length} loaded paid orders</small></article></div>

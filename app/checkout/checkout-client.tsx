@@ -76,6 +76,7 @@ export default function CheckoutClient({
   const [items, setItems] = useState(initialItems);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [cancelled, setCancelled] = useState(false);
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [paymentOrderUnavailable, setPaymentOrderUnavailable] = useState(false);
   const [manualShippingNeeded, setManualShippingNeeded] = useState(false);
@@ -251,6 +252,7 @@ export default function CheckoutClient({
     }
     setBusy(true);
     setError("");
+    setCancelled(false);
     setSetupNeeded(false);
     setPaymentOrderUnavailable(false);
     setManualShippingNeeded(false);
@@ -309,6 +311,7 @@ export default function CheckoutClient({
             if (!paymentResultReceived) {
               void cancelCheckout(localOrderId);
               setError("Payment was cancelled. Your items are available again.");
+              setCancelled(true);
             }
             setBusy(false);
           },
@@ -327,6 +330,7 @@ export default function CheckoutClient({
               await saveCheckoutAddress();
               window.localStorage.removeItem("classy-apparels-bag-v1");
               document.cookie = "classy_apparels_bag=; path=/; max-age=0; samesite=lax";
+              window.history.replaceState(null, "", "/checkout");
               setSuccess({ orderNumber: verified.orderNumber || "Pending", captured: Boolean(verified.captured), refundPending: verified.refundPending, message: verified.message });
             }
           } catch {
@@ -376,18 +380,18 @@ export default function CheckoutClient({
             <label><span>Phone</span><input inputMode="tel" value={form.phone} onChange={(event) => update("phone", event.target.value)} autoComplete="tel" placeholder={domestic ? "10-digit mobile number" : "+1 555 123 4567"} required /></label>
             <label className="full"><span>Flat, floor, building and street</span><input value={form.addressLine1} onChange={(event) => update("addressLine1", event.target.value)} autoComplete="address-line1" placeholder="Flat 4B, Sana Heights, Linking Road" required /></label>
             <label className="full"><span>Area / landmark <small>optional</small></span><input value={form.addressLine2} onChange={(event) => update("addressLine2", event.target.value)} autoComplete="address-line2" /></label>
-            <label className="full"><span>Country</span><select suppressHydrationWarning value={form.countryCode} onChange={(event) => updateCountry(event.target.value)} autoComplete="country" required><option value="IN">India</option>{COUNTRIES.filter((country) => country.code !== "IN").map((country) => <option key={country.code} value={country.code}>{country.name}</option>)}</select></label>
+            <label className="full"><span>Country</span><select suppressHydrationWarning value={form.countryCode} onChange={(event) => updateCountry(event.target.value)} autoComplete="country" required><option value="IN">India</option>{COUNTRIES.filter((country) => country.code !== "IN").map((country) => <option key={country.code} value={country.code} suppressHydrationWarning>{country.name}</option>)}</select></label>
             <label><span>City</span><input value={form.city} onChange={(event) => update("city", event.target.value)} autoComplete="address-level2" required /></label>
             <label><span>{domestic ? "State / union territory" : "State / province / region"}</span>{domestic ? <select value={form.state} onChange={(event) => update("state", event.target.value)} autoComplete="address-level1" required>{INDIA_STATES.map((state) => <option key={state}>{state}</option>)}</select> : <input value={form.state} onChange={(event) => update("state", event.target.value)} autoComplete="address-level1" placeholder="Use N/A if not applicable" required />}</label>
             <label><span>{domestic ? "PIN code" : "Postal / ZIP code"}</span><input inputMode={domestic ? "numeric" : "text"} pattern={domestic ? "[1-9][0-9]{5}" : undefined} maxLength={domestic ? 6 : 16} value={form.postalCode} onChange={(event) => update("postalCode", domestic ? event.target.value.replace(/\D/g, "") : event.target.value.toUpperCase().replace(/[^A-Z0-9 /-]/g, ""))} onBlur={checkDestination} autoComplete="postal-code" placeholder={domestic ? "6-digit PIN" : "Use N/A if not applicable"} required />{deliveryNote && <small className="delivery-note">{deliveryNote}</small>}</label>
             <label className="full"><span>Note for Sana <small>optional</small></span><textarea value={form.customerNote} onChange={(event) => update("customerNote", event.target.value)} maxLength={1000} rows={4} placeholder="Anything you’d like Sana to know about your order?" /><small>Share a delivery preference, sizing question, gift note or anything else that may help.</small></label>
           </div>
           {initialCustomer && !selectedAddressId && <label className="checkout-save-address"><input type="checkbox" checked={saveAddress} onChange={(event) => setSaveAddress(event.target.checked)} /><span>Save this delivery address to my account for a faster next checkout.</span></label>}
-          {error && <div className={`checkout-error ${setupNeeded || manualShippingNeeded || packedWeightMissing ? "setup" : ""}`} role="alert"><strong>{setupNeeded ? "Online payment setup is pending" : paymentOrderUnavailable ? "Payment could not start" : packedWeightMissing ? "Product shipping setup is pending" : manualShippingNeeded ? (domestic ? "Delivery quote needed" : "International shipping quote needed") : "We couldn’t continue"}</strong><p>{error}</p>{(setupNeeded || manualShippingNeeded || packedWeightMissing) && <><a className="button whatsapp-checkout-button" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">{manualShippingNeeded ? "Request shipping quote on WhatsApp" : packedWeightMissing ? "Message Sana about delivery" : "Complete this order on WhatsApp"} <span aria-hidden="true">→</span></a><small className="whatsapp-checkout-note">WhatsApp will open with your order and delivery details ready to send.</small></>}</div>}
+          {error && <div className={`checkout-error ${cancelled ? "checkout-cancelled" : setupNeeded || manualShippingNeeded || packedWeightMissing ? "setup" : ""}`} role="alert"><strong>{cancelled ? "Payment cancelled" : setupNeeded ? "Online payment setup is pending" : paymentOrderUnavailable ? "Payment could not start" : packedWeightMissing ? "Product shipping setup is pending" : manualShippingNeeded ? (domestic ? "Delivery quote needed" : "International shipping quote needed") : "We couldn’t continue"}</strong><p>{error}</p>{(setupNeeded || manualShippingNeeded || packedWeightMissing) && <><a className="button whatsapp-checkout-button" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">{manualShippingNeeded ? "Request shipping quote on WhatsApp" : packedWeightMissing ? "Message Sana about delivery" : "Complete this order on WhatsApp"} <span aria-hidden="true">→</span></a><small className="whatsapp-checkout-note">WhatsApp will open with your order and delivery details ready to send.</small></>}</div>}
           {packedWeightMissing && !error && <div className="checkout-error setup"><strong>Product shipping setup is pending</strong><p>This product needs a confirmed packed weight before payment. Please message Sana for a delivery quote.</p><a className="button whatsapp-checkout-button" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Message Sana about delivery <span aria-hidden="true">→</span></a></div>}
           {manualShippingNeeded && !error && <div className="checkout-error setup"><strong>{domestic ? "Delivery quote needed" : "International delivery is available"}</strong><p>Shipping is arranged manually. Request the final courier quote before payment.</p><a className="button whatsapp-checkout-button" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Request shipping quote on WhatsApp <span aria-hidden="true">→</span></a></div>}
           <div className="checkout-delivery-timeline" role="note"><strong>Please note before ordering</strong><p>Processing times vary by product. Some pieces take up to 7 working days, while others take 10–12 working days. If your order includes products with different timelines, the longer timeline will apply to the complete order.</p></div>
-          {!manualShippingNeeded && !packedWeightMissing && <button className="button button-dark pay-button" disabled={busy || !lines.length}>{busy ? "Checking delivery…" : shippingNeedsQuote ? "Check international delivery" : shippingPending ? "Continue to secure payment" : `Pay securely · ${money(total)}`}</button>}
+          {!manualShippingNeeded && !packedWeightMissing && <button className="button button-dark pay-button" disabled={busy || !lines.length}>{busy ? (shippingNeedsQuote ? "Checking delivery…" : "Opening secure payment…") : shippingNeedsQuote ? "Check international delivery" : shippingPending ? "Continue to secure payment" : `Pay securely · ${money(total)}`}</button>}
           <p className="payment-note">{shippingNeedsQuote ? "International shipping is confirmed manually before payment." : shippingPending ? "Shipping is calculated from packed weight and destination before the payment window opens." : "Payment is processed by Razorpay. Card and UPI credentials never pass through or remain on this website."}</p>
         </form>
 
@@ -396,7 +400,7 @@ export default function CheckoutClient({
           <div className="checkout-products">
             {lines.map(({ item, index, product, variant }) => <div className="checkout-product" key={`${item.productId}-${index}`}><img src={product.images[0]} alt="" loading="lazy" decoding="async" /><div><h2>{product.name}</h2><div className="checkout-selectors">{product.hasSizes ? <label>Size<SizeSelect value={item.size} options={product.variants.filter((candidate) => candidate.active && candidate.stock > 0)} onChange={(size) => updateItem(index, { size })} label={`Choose size for ${product.name}`} /></label> : <span className="checkout-no-size">No size needed</span>}<label>Qty<select value={item.quantity} onChange={(event) => updateItem(index, { quantity: Number(event.target.value) })}>{Array.from({ length: Math.max(1, Math.min(5, variant.stock)) }, (_, optionIndex) => optionIndex + 1).map((value) => <option key={value}>{value}</option>)}</select></label></div><strong>{money(product.price * item.quantity)}</strong>{lines.length > 1 && <button type="button" className="checkout-remove" onClick={() => removeItem(index)}>Remove</button>}</div></div>)}
           </div>
-          <div className="coupon-box"><label><span>Discount code</span><div><input value={couponCode} onChange={(event) => { setCouponCode(event.target.value.toUpperCase()); setDiscount(0); }} placeholder="Enter code" /><button type="button" onClick={applyCoupon}>Apply</button></div></label>{couponNotice && <small>{couponNotice}</small>}</div>
+          <form className="coupon-box" onSubmit={(event) => { event.preventDefault(); void applyCoupon(); }}><label><span>Discount code</span><div><input value={couponCode} onChange={(event) => { setCouponCode(event.target.value.toUpperCase()); setDiscount(0); setCouponNotice(""); }} placeholder="Enter code" autoComplete="off" /><button type="submit" disabled={!couponCode.trim()}>Apply</button></div></label>{couponNotice && <small role="status">{couponNotice}</small>}</form>
           <div className="checkout-totals"><div><span>Subtotal</span><span>{money(subtotal)}</span></div><div><span>Shipping</span><span>{shippingNeedsQuote || manualShippingNeeded ? "Manual quote" : shippingPending ? "Added before payment" : money(shipping)}</span></div>{discount > 0 && <div><span>Discount</span><span>−{money(discount)}</span></div>}<div className="total"><strong>{shippingNeedsQuote || manualShippingNeeded || shippingPending ? "Product total" : "Total"}</strong><strong>{money(total)}</strong></div></div>
           <div className="checkout-promise"><strong>Shopping with Sana</strong><p>Honest product photos · size help on WhatsApp · secure server-verified payments</p></div>
         </aside>

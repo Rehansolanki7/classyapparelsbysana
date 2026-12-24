@@ -67,7 +67,7 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return null;
 }
 
-export default function Storefront({ product, products, categories, settings }: { product: CatalogProduct; products: CatalogProduct[]; categories: ManagedCategory[]; settings: StorefrontSettings }) {
+export default function Storefront({ product, products, categories, settings, accountDeleted = false }: { product: CatalogProduct; products: CatalogProduct[]; categories: ManagedCategory[]; settings: StorefrontSettings; accountDeleted?: boolean }) {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -77,6 +77,7 @@ export default function Storefront({ product, products, categories, settings }: 
   const [selectedImage, setSelectedImage] = useState(0);
   const [heroProductIndex, setHeroProductIndex] = useState(() => Math.max(0, products.findIndex((item) => item.id === product.id)));
   const [heroSliderPaused, setHeroSliderPaused] = useState(false);
+  const [heroSliderStopped, setHeroSliderStopped] = useState(false);
   const [bag, setBag] = useState<BagItem[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [notice, setNotice] = useState("");
@@ -96,7 +97,8 @@ export default function Storefront({ product, products, categories, settings }: 
   const heroImage = heroProduct.id === product.id && settings.featuredHeroImageUrl && heroGalleryImages.includes(settings.featuredHeroImageUrl)
     ? settings.featuredHeroImageUrl
     : heroGalleryImages[1] ?? heroGalleryImages[0];
-  const sizes = product.variants.filter((variant) => variant.active && variant.stock > 0).map((variant) => variant.size);
+  const sizeVariants = product.variants.filter((variant) => variant.active);
+  const sizes = sizeVariants.filter((variant) => variant.stock > 0).map((variant) => variant.size);
   const defaultVariant = product.variants.find((variant) => variant.active) ?? product.variants[0];
   const cartSize = product.hasSizes ? selectedSize : defaultVariant?.size ?? "";
   const selectedVariant = product.variants.find((variant) => variant.size === cartSize && variant.active);
@@ -115,10 +117,10 @@ export default function Storefront({ product, products, categories, settings }: 
   const overlayOpen = menuOpen || cartOpen || sizeOpen || searchOpen;
 
   useEffect(() => {
-    if (products.length < 2 || heroSliderPaused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (products.length < 2 || heroSliderPaused || heroSliderStopped || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const interval = window.setInterval(() => setHeroProductIndex((current) => (current + 1) % products.length), 5_500);
     return () => window.clearInterval(interval);
-  }, [heroSliderPaused, products.length]);
+  }, [heroSliderPaused, heroSliderStopped, products.length]);
 
   useEffect(() => {
     document.body.classList.toggle("no-scroll", overlayOpen);
@@ -201,42 +203,44 @@ export default function Storefront({ product, products, categories, settings }: 
   }
 
   return (
-    <main>
+    <>
       <div className="storefront-content" inert={overlayOpen || undefined} aria-hidden={overlayOpen || undefined}>
       <a className="skip-link" href="#shop">Skip to products</a>
+      {accountDeleted && <p className="site-notice" role="status">Your account has been deleted.</p>}
       <div className="announcement"><span>{settings.promotionText}</span><a href={settings.promotionCtaHref}>{settings.promotionCtaLabel} →</a></div>
 
       <header className="site-header">
         <button className="icon-button mobile-only" onClick={() => setMenuOpen(true)} aria-label="Open menu" aria-expanded={menuOpen} aria-controls="main-menu"><Icon name="menu" size={23} /></button>
         <BrandLogo className="wordmark" priority />
         <nav className="desktop-nav" aria-label="Main navigation">
-          <a href="/shop">Shop</a><a href="/track-order">Track order</a><button onClick={() => setSizeOpen(true)} aria-expanded={sizeOpen} aria-controls="size-guide">Size guide</button><a href="#story">Our story</a>
+          <Link href="/shop">Shop</Link><Link href="/track-order">Track order</Link><button onClick={() => setSizeOpen(true)} aria-expanded={sizeOpen} aria-controls="size-guide">Size guide</button><a href="#story">Our story</a>
         </nav>
         <div className="header-actions">
           <button className="icon-button desktop-icon" onClick={() => setSearchOpen(true)} aria-label="Search" aria-expanded={searchOpen} aria-controls="site-search"><Icon name="search" /></button>
-          <a className="icon-button desktop-icon" href="/account" aria-label="My orders"><Icon name="user" /></a>
+          <Link className="icon-button desktop-icon" href="/account" aria-label="My orders"><Icon name="user" /></Link>
           <button className="icon-button mobile-search" onClick={() => setSearchOpen(true)} aria-label="Search" aria-expanded={searchOpen} aria-controls="site-search"><Icon name="search" /></button>
           <button className="icon-button cart-button" onClick={() => setCartOpen(true)} aria-label={`Open bag with ${bagCount} items`} aria-expanded={cartOpen} aria-controls="shopping-bag"><Icon name="bag" />{bagCount > 0 && <span className="cart-count">{bagCount}</span>}</button>
         </div>
       </header>
 
+      <main>
       <section className="hero" id="top">
         <div className="hero-copy">
           <p className="kicker">{settings.heroKicker}</p>
           <h1>{settings.heroHeading}<br /><em>{settings.heroAccent}</em></h1>
           <p className="hero-body">{settings.heroBody}</p>
           <div className="hero-actions">
-            <a className="button button-dark" href="/shop">Shop now <Icon name="arrow" size={18} /></a>
+            <Link className="button button-dark" href="/shop">Shop now <Icon name="arrow" size={18} /></Link>
             <a className="text-link" href="https://www.instagram.com/classy_apparels_bysana/" target="_blank" rel="noreferrer">Follow on Instagram <Icon name="instagram" size={17} /></a>
           </div>
           <div className="hero-note"><span>{String(heroProductIndex + 1).padStart(2, "0")}</span><p>{heroProduct.color ? `${heroProduct.name} in ${heroProduct.color}.` : heroProduct.description}</p></div>
         </div>
-        <div className="hero-visual" onMouseEnter={() => setHeroSliderPaused(true)} onMouseLeave={() => setHeroSliderPaused(false)}>
+        <div className="hero-visual" onMouseEnter={() => setHeroSliderPaused(true)} onMouseLeave={() => setHeroSliderPaused(false)} onFocus={() => setHeroSliderPaused(true)} onBlur={() => setHeroSliderPaused(false)}>
           <div className="hero-image-backdrop" style={{ backgroundImage: `url(${heroImage})` }} />
           <img key={heroProduct.id} src={heroImage} alt={`${heroProduct.name}, styled view`} className="hero-image" fetchPriority="high" decoding="async" />
-          <a className="hero-card" href={`/products/${heroProduct.slug}`} aria-label={`View ${heroProduct.name}`}><span>{settings.featuredKicker}</span><strong>{heroProduct.name}</strong><small>{money(heroProduct.price)}</small></a>
-          {products.length > 1 && <div className="hero-slider-controls" aria-label="Featured products">
-            <div><button type="button" onClick={() => setHeroProductIndex((current) => (current - 1 + products.length) % products.length)} aria-label="Show previous featured product">←</button><span aria-live="polite">{String(heroProductIndex + 1).padStart(2, "0")} / {String(products.length).padStart(2, "0")}</span><button type="button" onClick={() => setHeroProductIndex((current) => (current + 1) % products.length)} aria-label="Show next featured product">→</button></div>
+          <Link className="hero-card" href={`/products/${heroProduct.slug}`} aria-label={`View ${heroProduct.name}`}><span>{settings.featuredKicker}</span><strong>{heroProduct.name}</strong><small>{money(heroProduct.price)}</small></Link>
+          {products.length > 1 && <div className="hero-slider-controls" role="group" aria-label="Featured products">
+            <div><button type="button" onClick={() => setHeroProductIndex((current) => (current - 1 + products.length) % products.length)} aria-label="Show previous featured product">←</button><span aria-live={heroSliderStopped ? "polite" : "off"}>{String(heroProductIndex + 1).padStart(2, "0")} / {String(products.length).padStart(2, "0")}</span><button type="button" onClick={() => setHeroProductIndex((current) => (current + 1) % products.length)} aria-label="Show next featured product">→</button><button type="button" className="hero-slider-toggle" onClick={() => setHeroSliderStopped((current) => !current)} aria-label={heroSliderStopped ? "Play featured product slideshow" : "Pause featured product slideshow"}><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{heroSliderStopped ? <path d="M7 4v16l13-8z" /> : <path d="M6 4h4v16H6zM14 4h4v16h-4z" />}</svg></button></div>
             <div className="hero-slider-dots">{products.map((item, index) => <button type="button" key={item.id} className={index === heroProductIndex ? "active" : ""} onClick={() => setHeroProductIndex(index)} aria-label={`Show ${item.name}`} aria-current={index === heroProductIndex ? "true" : undefined} />)}</div>
           </div>}
         </div>
@@ -254,7 +258,7 @@ export default function Storefront({ product, products, categories, settings }: 
       </section>
 
       {categoryCards.length > 0 && <section className="category-showcase" aria-labelledby="category-showcase-title">
-        <div className="category-showcase-heading"><div><p className="kicker">Shop by category</p><h2 id="category-showcase-title">Find your<br /><em>kind of Style&apos;s.</em></h2></div><div className="category-carousel-controls"><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: -300, behavior: "smooth" })} aria-label="See previous categories">←</button><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: 300, behavior: "smooth" })} aria-label="See more categories">→</button></div></div>
+        <div className="category-showcase-heading"><div><p className="kicker">Shop by category</p><h2 id="category-showcase-title">Find your<br /><em>kind of style.</em></h2></div><div className="category-carousel-controls"><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: -300, behavior: "smooth" })} aria-label="See previous categories">←</button><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: 300, behavior: "smooth" })} aria-label="See more categories">→</button></div></div>
         <div className="category-track" id="home-category-track" tabIndex={0} aria-label="Product categories">
           {categoryCards.map((category) => <Link className="category-card" href={`/shop?category=${encodeURIComponent(category.slug)}`} key={category.id}>
             <div className="category-card-image"><img src={category.image} alt="" loading="lazy" decoding="async" /></div>
@@ -289,11 +293,11 @@ export default function Storefront({ product, products, categories, settings }: 
           {product.includes && <div className="includes"><span>Includes</span><strong>{product.includes}</strong></div>}
           {product.hasSizes ? <>
           <div className="size-heading" id="size-picker"><span>Select size</span><button onClick={() => setSizeOpen(true)} aria-expanded={sizeOpen} aria-controls="size-guide">Find my size</button></div>
-          <div className="size-options">{sizes.map((size) => <button key={size} className={selectedSize === size ? "selected" : ""} onClick={() => { setSelectedSize(size); setNotice(""); }} aria-pressed={selectedSize === size}>{size}</button>)}</div>
+          <div className="size-options">{sizeVariants.map((variant) => <button key={variant.size} className={selectedSize === variant.size ? "selected" : ""} onClick={() => { setSelectedSize(variant.size); setNotice(""); }} aria-pressed={selectedSize === variant.size} disabled={variant.stock <= 0} aria-label={variant.stock <= 0 ? `${variant.size}, sold out` : undefined}>{variant.size}</button>)}</div>
           {!sizes.length && <p className="stock-note">No sizes currently available.</p>}
           </> : <div className="size-heading no-size-heading" id="size-picker"><span>No size needed</span><small>Free-size / unstitched piece</small></div>}
-          {notice && <p className="field-notice" role="alert">{notice}</p>}
-          <button className="button button-dark add-button" onClick={addToBag} disabled={!hydrated || !selectedVariant || selectedStock <= 0}>Add to bag <span>{money(product.price)}</span></button>
+          {notice && <p className="field-notice" id="add-notice" role="alert">{notice}</p>}
+          <button className="button button-dark add-button" onClick={addToBag} disabled={!hydrated || (product.hasSizes && !sizes.length) || (Boolean(cartSize) && selectedStock <= 0)} aria-describedby={notice ? "add-notice" : undefined}>Add to bag <span>{money(product.price)}</span></button>
           <a className="button whatsapp-product-button" href={whatsappHref(productMessage)} target="_blank" rel="noreferrer">Ask Sana on WhatsApp</a>
           <details open><summary>Details &amp; care <Icon name="chevron" size={17} /></summary><p>{product.care || "Follow the care instructions on the garment label."} Product colours can vary slightly across phone and screen settings.</p></details>
           <details><summary>Delivery &amp; exchanges <Icon name="chevron" size={17} /></summary><p>Orders are normally prepared for dispatch within 1–2 weeks, though some orders may take longer. Unworn pieces with tags can be requested for a size exchange within 3 days of delivery.</p></details>
@@ -317,10 +321,12 @@ export default function Storefront({ product, products, categories, settings }: 
         <a className="newsletter-join" href={WHATSAPP_COMMUNITY_URL} target="_blank" rel="noreferrer">Join on WhatsApp <Icon name="arrow" /></a>
       </section>
 
+      </main>
+
       <footer>
         <div className="footer-brand"><span className="wordmark-main">Classy Apparels</span><p>Thoughtful everyday elegance, selected by Sana in small drops.</p></div>
-        <div><h3>Shop</h3><a href="/shop">Shop</a><button onClick={() => setSizeOpen(true)} aria-expanded={sizeOpen} aria-controls="size-guide">Size guide</button></div>
-        <div><h3>Help</h3><a href="/account">My orders</a><a href="/track-order">Track order</a><a href="/policies#shipping">Shipping</a><a href="/policies#exchange">Exchange policy</a><a href={whatsappHref("Hi Sana, I need help with an order or shopping question.")} target="_blank" rel="noreferrer">WhatsApp us</a></div>
+        <div><h3>Shop</h3><Link href="/shop">Shop</Link><button onClick={() => setSizeOpen(true)} aria-expanded={sizeOpen} aria-controls="size-guide">Size guide</button></div>
+        <div><h3>Help</h3><Link href="/account">My orders</Link><Link href="/track-order">Track order</Link><Link href="/policies#shipping">Shipping</Link><Link href="/policies#exchange">Exchange policy</Link><a href={whatsappHref("Hi Sana, I need help with an order or shopping question.")} target="_blank" rel="noreferrer">WhatsApp us</a></div>
         <div><h3>Follow</h3><a href="https://www.instagram.com/classy_apparels_bysana/" target="_blank" rel="noreferrer">Instagram</a></div>
         <div className="footer-bottom"><span>© 2026 Classy Apparels by Sana</span><span>Made with care in India</span></div>
       </footer>
@@ -332,7 +338,7 @@ export default function Storefront({ product, products, categories, settings }: 
 
       <aside ref={menuDialogRef} id="main-menu" className={`side-panel menu-panel ${menuOpen ? "open" : ""}`} aria-hidden={!menuOpen} aria-labelledby="menu-title" aria-modal="true" inert={!menuOpen} role="dialog" tabIndex={-1}>
         <div className="panel-header"><span id="menu-title">Menu</span><button className="icon-button" onClick={closeMenu} aria-label="Close menu"><Icon name="close" /></button></div>
-        <nav><a href="/shop">Shop <Icon name="chevron" /></a><a href="/account">My orders <Icon name="chevron" /></a><a href="/track-order">Track order <Icon name="chevron" /></a><button onClick={() => { setMenuOpen(false); setSizeOpen(true); }}>Size guide <Icon name="chevron" /></button><a href="#story" onClick={() => setMenuOpen(false)}>Our story <Icon name="chevron" /></a></nav>
+        <nav><Link href="/shop">Shop <Icon name="chevron" /></Link><Link href="/account">My orders <Icon name="chevron" /></Link><Link href="/track-order">Track order <Icon name="chevron" /></Link><button onClick={() => { setMenuOpen(false); setSizeOpen(true); }}>Size guide <Icon name="chevron" /></button><a href="#story" onClick={() => setMenuOpen(false)}>Our story <Icon name="chevron" /></a></nav>
         <a className="menu-instagram" href="https://www.instagram.com/classy_apparels_bysana/" target="_blank" rel="noreferrer"><Icon name="instagram" /> @classy_apparels_bysana</a>
       </aside>
 
@@ -359,6 +365,6 @@ export default function Storefront({ product, products, categories, settings }: 
         <form className="search-field" onSubmit={(event) => { event.preventDefault(); closeSearch(); router.push(`/shop?q=${encodeURIComponent(searchQuery)}`); }}><Icon name="search" size={28} /><input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search dresses, sets, colours…" aria-label="Search products" /><button type="submit" aria-label="Search">→</button></form>
         <p>Popular now</p><div className="search-chips"><button onClick={() => setSearchQuery("Aqua")}>Aqua sets</button><button onClick={() => setSearchQuery("3-piece")}>3-piece suits</button><button onClick={() => { closeSearch(); router.push("/shop"); }}>New arrivals</button></div>
       </div>
-    </main>
+    </>
   );
 }
