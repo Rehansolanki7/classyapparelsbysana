@@ -1,12 +1,13 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../../../../db";
 import { productImages, products } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
 import { currentUser } from "../../../../lib/auth";
 import { recordEvent } from "../../../../lib/logging";
-import { defaultStorefrontSettings, getStorefrontSettings, saveStorefrontSettings, type StorefrontSettings } from "../../../../lib/storefront-settings";
+import { defaultStorefrontSettings, getStorefrontSettings, liveHeroProductIds, MAX_HERO_SLIDES, saveStorefrontSettings, type StorefrontSettings } from "../../../../lib/storefront-settings";
 
-const limits: Record<keyof StorefrontSettings, number> = {
+// heroProductIds is validated separately below because it is a list, not text.
+const limits: Record<Exclude<keyof StorefrontSettings, "heroProductIds">, number> = {
   promotionText: 160,
   promotionCtaLabel: 80,
   promotionCtaHref: 240,
@@ -52,7 +53,18 @@ export async function PATCH(request: Request) {
   if (rejected) return rejected;
   try {
     const payload = await request.json() as Partial<StorefrontSettings>;
-    const settings = Object.fromEntries(Object.entries(limits).map(([key, maximum]) => [key, clean(payload[key as keyof StorefrontSettings], maximum) || defaultStorefrontSettings[key as keyof StorefrontSettings]])) as StorefrontSettings;
+    const requestedHeroIds = Array.isArray(payload.heroProductIds) ? [...new Set(payload.heroProductIds.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter(Boolean))] : [];
+    if (requestedHeroIds.length > MAX_HERO_SLIDES) {
+      return Response.json({ error: `Choose up to ${MAX_HERO_SLIDES} products for the homepage slideshow.` }, { status: 400 });
+    }
+    let heroProductIds: string[] = [];
+    if (requestedHeroIds.length) {
+      // Unknown, draft and archived products are dropped silently, so the slideshow never shows a product customers cannot buy.
+      const liveRows = await getDb().select({ id: products.id }).from(products).where(and(eq(products.status, "active"), inArray(products.id, requestedHeroIds)));
+      heroProductIds = liveHeroProductIds(requestedHeroIds, new Set(liveRows.map((row) => row.id)));
+    }
+    const copyFields = Object.fromEntries(Object.entries(limits).map(([key, maximum]) => [key, clean(payload[key as keyof StorefrontSettings], maximum) || defaultStorefrontSettings[key as keyof StorefrontSettings]])) as Omit<StorefrontSettings, "heroProductIds">;
+    const settings: StorefrontSettings = { ...copyFields, heroProductIds };
     if (!isInternalDestination(settings.promotionCtaHref)) {
       return Response.json({ error: "Promotion links must stay on this website (for example, /shop)." }, { status: 400 });
     }

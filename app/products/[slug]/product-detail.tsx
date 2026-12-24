@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CatalogProduct } from "../../../lib/catalog";
 import { readJsonResponse } from "../../../lib/http";
 import WhatsAppFloat from "../../components/whatsapp-float";
 import BrandLogo from "../../components/brand-logo";
+import { BAG_LIMIT, type BagItem, readStoredBag, writeStoredBag } from "../../../lib/bag-storage";
+import { describeSections } from "../../../lib/product-description";
 
 function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
@@ -24,11 +26,15 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
   const [restockEmail, setRestockEmail] = useState("");
   const [restockNotice, setRestockNotice] = useState("");
   const [restockBusy, setRestockBusy] = useState(false);
+  const [bagNotice, setBagNotice] = useState("");
+  const sizeGroupRef = useRef<HTMLDivElement>(null);
   const availableVariants = product.variants.filter((variant) => variant.active && variant.stock > 0);
   const defaultVariant = product.variants.find((variant) => variant.active) ?? product.variants[0];
   const effectiveSize = product.hasSizes ? size : defaultVariant?.size ?? "";
   const selectedStock = product.variants.find((variant) => variant.size === effectiveSize)?.stock ?? 0;
   const images = product.images.length ? product.images : ["/products/sea-mist-01.webp"];
+  const canBuy = Boolean(effectiveSize) && selectedStock > 0;
+  const maxQuantity = Math.max(1, Math.min(5, selectedStock));
   const fabric = product.fabric.trim().toLowerCase() === "confirm in admin" ? "" : product.fabric;
   const whatsappMessage = `Hi Sana, I’m interested in the ${product.name}${product.color ? ` in ${product.color}` : ""}${product.hasSizes && size ? `, size ${size}` : ""}${quantity > 1 ? `, quantity ${quantity}` : ""}. Could you help me with sizing and availability?`;
   useEffect(() => {
@@ -57,6 +63,29 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
       setWishlistBusy(false);
     }
   }
+  // Same bag as the shop drawer (shared storage), so a piece added here shows up there.
+  function addToBag() {
+    const variant = product.variants.find((item) => item.size === effectiveSize && item.active && item.stock > 0);
+    if (!variant) return;
+    let stored: BagItem[] = [];
+    try { stored = readStoredBag(); } catch { stored = []; }
+    const index = stored.findIndex((item) => item.productId === product.id && item.size === variant.size);
+    if (index < 0 && stored.length >= BAG_LIMIT) {
+      setBagNotice(`Your bag is full (${BAG_LIMIT} different pieces). Open the bag to check out.`);
+      return;
+    }
+    const next = index < 0
+      ? [...stored, { productId: product.id, size: variant.size, quantity: Math.min(quantity, variant.stock, 5) }]
+      : stored.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: Math.min(item.quantity + quantity, variant.stock, 5) } : item);
+    writeStoredBag(next);
+    setBagNotice(`Added to your bag${product.hasSizes ? ` in size ${variant.size}` : ""}.`);
+  }
+
+  // The disabled-looking buy button stays focusable; pressing it sends keyboard and screen reader users to the sizes.
+  function focusSizeChoice() {
+    if (product.hasSizes && !size) sizeGroupRef.current?.querySelector<HTMLButtonElement>("button:not(.sold-out)")?.focus();
+  }
+
   async function subscribeRestock(event: React.FormEvent) {
     event.preventDefault();
     setRestockBusy(true);
@@ -84,18 +113,18 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
           <p className="tax-note">Inclusive of all taxes</p>
           <p className="shipping-note">Shipping is calculated from your delivery address and added at checkout before payment.</p>
           {product.deliveryEstimate.trim() && <p className="shipping-note">Estimated delivery: {product.deliveryEstimate}</p>}
-          <p className="product-description">{product.description}</p>
+          <div className="product-description">{describeSections(product.description).map((section, index) => <p key={index}>{section.label && <strong>{section.label}: </strong>}{section.text}</p>)}</div>
           <dl><div><dt>Colour</dt><dd>{product.color || "As shown"}</dd></div><div><dt>Fabric</dt><dd>{fabric || "Ask Sana before ordering"}</dd></div><div><dt>Includes</dt><dd>{product.includes}</dd></div></dl>
           {product.hasSizes ? <>
             <div className="product-choice-heading"><strong>Choose size</strong><button type="button" onClick={() => setShowGuide(!showGuide)} aria-expanded={showGuide} aria-controls="product-size-guide">Size guide</button></div>
             {showGuide && <div className="inline-size-guide" id="product-size-guide"><div><strong>Size</strong><strong>Bust</strong><strong>Waist</strong><strong>Hip</strong></div>{[["S","36","32","40"],["M","38","34","42"],["L","40","36","44"],["XL","42","38","46"],["XXL","44","40","48"],["XXXL","46","42","50"],["4XL","48","44","52"]].map((row) => <div key={row[0]}>{row.map((value) => <span key={value}>{value}</span>)}</div>)}<small>General body measurements in inches. Fit can vary by piece—ask Sana before ordering if you are between sizes.</small></div>}
-            <div className="size-options">{product.variants.filter((variant) => variant.active).map((variant) => <button type="button" key={variant.id} className={`${size === variant.size ? "selected" : ""}${variant.stock <= 0 ? " sold-out" : ""}`.trim()} onClick={() => { setSize(variant.size); setQuantity((current) => Math.max(1, Math.min(current, variant.stock))); }} aria-pressed={size === variant.size} aria-label={variant.stock <= 0 ? `${variant.size}, sold out. Select to be notified when it returns` : undefined}>{variant.size}</button>)}</div>
+            <div className="size-options" ref={sizeGroupRef} role="group" aria-label="Sizes">{product.variants.filter((variant) => variant.active).map((variant) => <button type="button" key={variant.id} className={`${size === variant.size ? "selected" : ""}${variant.stock <= 0 ? " sold-out" : ""}`.trim()} onClick={() => { setSize(variant.size); setQuantity((current) => Math.max(1, Math.min(current, variant.stock))); }} aria-pressed={size === variant.size} aria-label={variant.stock <= 0 ? `${variant.size}, sold out. Select to be notified when it returns` : undefined}>{variant.size}</button>)}</div>
             {!availableVariants.length && <p className="stock-note">No sizes currently available.</p>}
             {size && selectedStock <= 3 && selectedStock > 0 && <p className="stock-note">Only {selectedStock} left in {size}</p>}
           </> : <div className="no-size-choice"><strong>No size needed</strong><span>Free-size / unstitched piece</span></div>}
           {effectiveSize && selectedStock <= 0 && <form className="restock-form" onSubmit={subscribeRestock}><label><span>{product.hasSizes ? "Size sold out" : "Currently sold out"} — email me when it returns</span><input type="email" value={restockEmail} onChange={(event) => setRestockEmail(event.target.value)} placeholder="you@example.com" required disabled={restockBusy} /></label><button type="submit" disabled={restockBusy}>{restockBusy ? "Saving…" : "Notify me"}</button>{restockNotice && <small role="status">{restockNotice}</small>}</form>}
-          <label className="product-quantity">Quantity<select value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} disabled={!effectiveSize || selectedStock <= 0}>{Array.from({ length: Math.max(1, Math.min(5, selectedStock)) }, (_, index) => index + 1).map((value) => <option key={value}>{value}</option>)}</select></label>
-          {effectiveSize && selectedStock > 0 ? <Link className="button button-dark product-buy" href={`/checkout?product=${encodeURIComponent(product.id)}&size=${encodeURIComponent(effectiveSize)}&qty=${quantity}`}>Buy securely · {money(product.price * quantity)}</Link> : <button type="button" className="button button-dark product-buy" disabled aria-describedby="size-selection-help">{product.hasSizes ? (size ? "This size is sold out" : "Choose a size to buy securely") : "This piece is sold out"}</button>}
+          {canBuy && <div className="product-quantity"><span id="product-quantity-label">Quantity</span><div className="quantity-control" role="group" aria-labelledby="product-quantity-label"><button type="button" onClick={() => setQuantity((current) => Math.max(1, current - 1))} disabled={quantity <= 1} aria-label="Decrease quantity">−</button><span aria-live="polite">{quantity}</span><button type="button" onClick={() => setQuantity((current) => Math.min(maxQuantity, current + 1))} disabled={quantity >= maxQuantity} aria-label="Increase quantity">+</button></div></div>}
+          {canBuy ? <div className="product-actions"><Link className="button button-dark product-buy" href={`/checkout?product=${encodeURIComponent(product.id)}&size=${encodeURIComponent(effectiveSize)}&qty=${quantity}`}>Buy securely · {money(product.price * quantity)}</Link><button type="button" className="button product-add-bag" onClick={addToBag}>Add to bag</button>{bagNotice && <p className="product-bag-notice" role="status">{bagNotice} <Link href="/shop?bag=open">View bag</Link></p>}</div> : <button type="button" className="button button-dark product-buy product-buy-unavailable" aria-disabled="true" aria-describedby={product.hasSizes && !size ? "size-selection-help" : undefined} onClick={focusSizeChoice}>{product.hasSizes ? (size ? "This size is sold out" : "Choose a size to buy securely") : "This piece is sold out"}</button>}
           {product.hasSizes && !size && <p className="stock-note" id="size-selection-help">Choose your preferred size before checkout.</p>}
           <button type="button" className={`wishlist-button ${saved ? "is-active" : ""}`} onClick={toggleWishlist} disabled={wishlistBusy}>{wishlistBusy ? "Saving…" : saved ? "Saved to wishlist" : "Save to wishlist"}</button>
           {wishlistNotice && <p className="field-notice" role="alert">{wishlistNotice}</p>}

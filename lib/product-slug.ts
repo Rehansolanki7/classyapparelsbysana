@@ -1,5 +1,7 @@
 export function productSlug(value: string) {
   return value
+    // Styled Unicode letters (e.g. mathematical script) become plain letters, so the link is readable.
+    .normalize("NFKC")
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")

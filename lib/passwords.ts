@@ -12,12 +12,7 @@ function derive(password: string, salt: Buffer) {
   });
 }
 
-export function passwordProblem(password: string) {
-  if (password.length < 10) return "Use at least 10 characters for your password.";
-  if (password.length > 200) return "Password is too long.";
-  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return "Include at least one letter and one number.";
-  return "";
-}
+export { passwordProblem } from "./form-rules";
 
 /** A versioned, salted one-way password hash. Plain passwords are never persisted. */
 export async function hashPassword(password: string) {

@@ -105,6 +105,8 @@ export async function PATCH(request: Request) {
   }
   if (!payload.id) return Response.json({ error: "Product id is required" }, { status: 400 });
   if (payload.status && !allowedStatuses.has(payload.status)) return Response.json({ error: "Invalid status" }, { status: 400 });
+  // Drafts can be incomplete, but every saved product needs a name (the create route supplies a placeholder).
+  if (!payload.name?.trim()) return Response.json({ error: "Product name is required." }, { status: 400 });
 
   const pricePaise = Math.round(Number(payload.price) * 100);
   const compareAtPaise = Math.round(Number(payload.compareAt) * 100);
