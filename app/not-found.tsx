@@ -1,6 +1,8 @@
 import Link from "next/link";
 import BrandLogo from "./components/brand-logo";
 
+export const metadata = { title: "Page not found" };
+
 export default function NotFound() {
   return <main className="checkout-shell checkout-success checkout-empty">
     <BrandLogo variant="stacked" className="checkout-success-brand" priority />
