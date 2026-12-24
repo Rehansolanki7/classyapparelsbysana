@@ -20,20 +20,26 @@ test("admin activity is a dedicated, searchable and filterable workspace", async
 });
 
 test("admin overview surfaces active products that need restocking", async () => {
-  const dashboard = await readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8");
+  const [dashboard, panel] = await Promise.all([
+    readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/admin/admin-notifications-panel.tsx", import.meta.url), "utf8"),
+  ]);
   assert.match(dashboard, /LOW_STOCK_THRESHOLD = 5/);
   assert.match(dashboard, /lowStockProducts/);
-  assert.match(dashboard, /admin-notification-panel/);
-  assert.match(dashboard, /admin-notification-icon stock/);
+  assert.match(panel, /admin-notification-panel/);
+  assert.match(panel, /admin-notification-icon stock/);
   assert.match(dashboard, /openProduct\(product\.id\)/);
-  assert.match(dashboard, /Out of stock/);
+  assert.match(panel, /Out of stock/);
 });
 
 test("admin overview alerts on captured paid orders waiting for fulfilment", async () => {
-  const dashboard = await readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8");
+  const [dashboard, panel] = await Promise.all([
+    readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/admin/admin-notifications-panel.tsx", import.meta.url), "utf8"),
+  ]);
   assert.match(dashboard, /paidOrderAlerts = orders\.filter/);
-  assert.match(dashboard, /Payment received/);
-  assert.match(dashboard, /admin-notification-icon payment/);
+  assert.match(panel, /Payment received/);
+  assert.match(panel, /admin-notification-icon payment/);
   assert.match(dashboard, /notificationCount/);
   assert.match(dashboard, /setOrderFilter\("to_pack"\)/);
 });

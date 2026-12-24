@@ -1,5 +1,8 @@
+import { activityDayInIndia } from "./admin-activity";
+
 export const DEFAULT_ADMIN_ORDER_LIMIT = 250;
 export const MAX_ADMIN_ORDER_LIMIT = 5000;
+export const ADMIN_ORDER_PAGE_SIZE = 50;
 
 export const ORDER_FILTERS = ["to_pack", "processing", "shipped", "delivered", "all_active", "payment_review"] as const;
 export type OrderFilter = typeof ORDER_FILTERS[number];
@@ -16,6 +19,28 @@ type SearchableOrder = {
   postalCode: string;
   items: Array<{ productName: string }>;
 };
+
+const ORDER_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A real calendar day as YYYY-MM-DD (rejects 2026-02-30). */
+export function isOrderDay(value: string) {
+  if (!ORDER_DAY_PATTERN.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** Empty side = open-ended. Returns null for a malformed or reversed range. */
+export function parseOrderDateRange(from: string, to: string) {
+  if ((from && !isOrderDay(from)) || (to && !isOrderDay(to)) || (from && to && from > to)) return null;
+  return { from, to };
+}
+
+/** Orders are compared by their India (IST) calendar day, the same day the admin sees. */
+export function matchesOrderDateRange(createdAt: string, from: string, to: string) {
+  if (!from && !to) return true;
+  const day = activityDayInIndia(createdAt);
+  return day !== "" && (!from || day >= from) && (!to || day <= to);
+}
 
 export function parseAdminOrderLimit(value: string) {
   if (!/^[1-9]\d*$/.test(value)) return null;

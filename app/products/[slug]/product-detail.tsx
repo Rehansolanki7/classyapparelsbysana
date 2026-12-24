@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import type { CatalogProduct } from "../../../lib/catalog";
 import { readJsonResponse } from "../../../lib/http";
 import WhatsAppFloat from "../../components/whatsapp-float";
-import BrandLogo from "../../components/brand-logo";
+import ShopHeader from "../../components/shop-header";
+import { whatsappHref } from "../../../lib/whatsapp";
 import { BAG_LIMIT, type BagItem, readStoredBag, writeStoredBag } from "../../../lib/bag-storage";
 import { describeSections } from "../../../lib/product-description";
 
@@ -27,6 +28,7 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
   const [restockNotice, setRestockNotice] = useState("");
   const [restockBusy, setRestockBusy] = useState(false);
   const [bagNotice, setBagNotice] = useState("");
+  const [bagCount, setBagCount] = useState(0);
   const sizeGroupRef = useRef<HTMLDivElement>(null);
   const availableVariants = product.variants.filter((variant) => variant.active && variant.stock > 0);
   const defaultVariant = product.variants.find((variant) => variant.active) ?? product.variants[0];
@@ -37,6 +39,12 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
   const maxQuantity = Math.max(1, Math.min(5, selectedStock));
   const fabric = product.fabric.trim().toLowerCase() === "confirm in admin" ? "" : product.fabric;
   const whatsappMessage = `Hi Sana, I’m interested in the ${product.name}${product.color ? ` in ${product.color}` : ""}${product.hasSizes && size ? `, size ${size}` : ""}${quantity > 1 ? `, quantity ${quantity}` : ""}. Could you help me with sizing and availability?`;
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try { setBagCount(readStoredBag().reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)); } catch { setBagCount(0); }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   useEffect(() => {
     let active = true;
     fetch("/api/wishlist")
@@ -78,6 +86,7 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
       ? [...stored, { productId: product.id, size: variant.size, quantity: Math.min(quantity, variant.stock, 5) }]
       : stored.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: Math.min(item.quantity + quantity, variant.stock, 5) } : item);
     writeStoredBag(next);
+    setBagCount(next.reduce((sum, item) => sum + item.quantity, 0));
     setBagNotice(`Added to your bag${product.hasSizes ? ` in size ${variant.size}` : ""}.`);
   }
 
@@ -103,7 +112,7 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
   }
   return (
     <main className="product-page">
-      <header className="product-page-header"><Link href="/shop">← Shop</Link><BrandLogo className="checkout-wordmark" priority /><div className="product-page-actions"><Link href="/account">Account</Link><Link href="/track-order">Track</Link><Link href="/shop?bag=open">Bag</Link></div></header>
+      <ShopHeader bagCount={bagCount} back={{ href: "/shop", label: "← Shop" }} helpHref={whatsappHref(`Hi Sana, I have a question about the ${product.name}.`)} />
       <div className="product-page-grid">
         <section className="product-page-gallery"><div className="product-page-main"><img src={images[image] ?? images[0]} alt={`${product.name}, view ${image + 1}`} fetchPriority="high" decoding="async" /></div><div className="product-page-thumbs">{images.map((url, index) => <button key={url} className={image === index ? "active" : ""} onClick={() => setImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><img src={url} alt="" loading="lazy" decoding="async" /></button>)}</div></section>
         <section className="product-page-copy">

@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CatalogProduct } from "../../lib/catalog";
 import type { ManagedCategory } from "../../lib/categories";
 import type { StorefrontSettings } from "../../lib/storefront-settings";
 import WhatsAppFloat from "../components/whatsapp-float";
-import BrandLogo from "../components/brand-logo";
+import ShopHeader, { BagIcon } from "../components/shop-header";
 import SizeSelect from "../components/size-select";
 import { useOverlayDialog } from "../components/use-overlay-dialog";
 import { whatsappHref } from "../../lib/whatsapp";
@@ -18,11 +18,7 @@ function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
 }
 
-function BagIcon() {
-  return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 9V6a3 3 0 0 1 6 0v3" /></svg>;
-}
-
-export default function ShopClient({ products, categories, settings, initialQuery, initialCategorySlug, initialBagOpen = false }: { products: CatalogProduct[]; categories: ManagedCategory[]; settings: StorefrontSettings; initialQuery: string; initialCategorySlug: string; initialBagOpen?: boolean }) {
+export default function ShopClient({ products, categories, settings, initialQuery, initialCategorySlug, initialBagOpen = false, initialFocusSearch = false }: { products: CatalogProduct[]; categories: ManagedCategory[]; settings: StorefrontSettings; initialQuery: string; initialCategorySlug: string; initialBagOpen?: boolean; initialFocusSearch?: boolean }) {
   const router = useRouter();
   const [query, setQuery] = useState(initialQuery);
   const validCategory = (slug: string) => categories.some((item) => item.slug === slug) ? slug : "all";
@@ -38,6 +34,7 @@ export default function ShopClient({ products, categories, settings, initialQuer
   const [selectedSizes, setSelectedSizes] = useState<Record<string, string>>({});
   const [bag, setBag] = useState<BagItem[]>([]);
   const [bagOpen, setBagOpen] = useState(initialBagOpen);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [noticeId, setNoticeId] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const closeBag = useCallback(() => setBagOpen(false), []);
@@ -93,6 +90,10 @@ export default function ShopClient({ products, categories, settings, initialQuer
   }, [bag, hydrated]);
 
   useEffect(() => {
+    if (initialFocusSearch) searchRef.current?.focus();
+  }, [initialFocusSearch]);
+
+  useEffect(() => {
     document.body.classList.toggle("no-scroll", bagOpen);
     return () => document.body.classList.remove("no-scroll");
   }, [bagOpen]);
@@ -142,10 +143,10 @@ export default function ShopClient({ products, categories, settings, initialQuer
     <main className="shop-page">
       <div className="shop-content" inert={bagOpen || undefined} aria-hidden={bagOpen || undefined}>
       <div className="shop-announcement"><span>{settings.promotionText}</span><Link href={settings.promotionCtaHref}>{settings.promotionCtaLabel} →</Link></div>
-      <header className="shop-header"><Link href="/" className="checkout-back">← Home</Link><BrandLogo className="checkout-wordmark" priority /><div className="shop-header-actions"><Link href="/wishlist">Wishlist</Link><Link href="/account">My orders</Link><Link href="/track-order">Track order</Link><a href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Need help?</a><Link className="shop-mobile-account" href="/account" aria-label="My account">Account</Link><Link className="shop-mobile-track" href="/track-order">Track</Link><button className="shop-bag-button" onClick={() => setBagOpen(true)} aria-label={`Open bag with ${bagCount} items`} aria-expanded={bagOpen} aria-controls="shop-bag"><BagIcon />{bagCount > 0 && <span>{bagCount}</span>}</button></div></header>
+      <ShopHeader bagCount={bagCount} bagOpen={bagOpen} onOpenBag={() => setBagOpen(true)} onSearch={() => searchRef.current?.focus()} helpHref={whatsappHref(whatsappMessage)} />
       <section className="shop-heading"><p className="kicker">The Sana edit</p><h1>Pieces worth<br /><em>making plans for.</em></h1><p>Small drops, honest phone photography and sizing help from a real person.</p></section>
       {availableCategories.length > 0 && <nav className="shop-category-filter" aria-label="Shop by category"><span>Shop by style</span><div><button type="button" className={category === "all" ? "active" : ""} aria-pressed={category === "all"} onClick={() => chooseCategory("all")}>All pieces</button>{availableCategories.map((item) => <button type="button" key={item.id} className={category === item.slug ? "active" : ""} aria-pressed={category === item.slug} onClick={() => chooseCategory(item.slug)}>{item.name}</button>)}</div></nav>}
-      <div className="shop-controls shop-controls-simple"><strong>Shop</strong><label><span className="sr-only">Search products</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or colour" /></label><select aria-label="Filter by colour" value={colour} onChange={(event) => setColour(event.target.value)}><option value="all">All colours</option>{colours.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Filter by availability" value={availability} onChange={(event) => setAvailability(event.target.value)}><option value="all">Any stock</option><option value="in_stock">In stock</option><option value="sold_out">Sold out</option></select><select aria-label="Filter by price" value={priceBand} onChange={(event) => setPriceBand(event.target.value)}><option value="all">Any price</option>{bands.map((band) => <option key={band.id} value={band.id}>{band.label}</option>)}</select><span role="status" aria-live="polite">{visible.length} piece{visible.length === 1 ? "" : "s"}</span></div>
+      <div className="shop-controls shop-controls-simple"><strong>Shop</strong><label><span className="sr-only">Search products</span><input id="shop-search" ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or colour" /></label><select aria-label="Filter by colour" value={colour} onChange={(event) => setColour(event.target.value)}><option value="all">All colours</option>{colours.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Filter by availability" value={availability} onChange={(event) => setAvailability(event.target.value)}><option value="all">Any stock</option><option value="in_stock">In stock</option><option value="sold_out">Sold out</option></select><select aria-label="Filter by price" value={priceBand} onChange={(event) => setPriceBand(event.target.value)}><option value="all">Any price</option>{bands.map((band) => <option key={band.id} value={band.id}>{band.label}</option>)}</select><span role="status" aria-live="polite">{visible.length} piece{visible.length === 1 ? "" : "s"}</span></div>
       {visible.length ? <section className="shop-grid">{visible.map((product) => {
         const stock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0);
         const sizes = product.variants.filter((variant) => variant.active && variant.stock > 0);
