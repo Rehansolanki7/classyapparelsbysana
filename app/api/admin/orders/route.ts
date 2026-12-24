@@ -156,6 +156,10 @@ export async function POST(request: Request) {
     return Response.json({ ok: true, status: "refunded" });
   }
   if (order.paymentStatus !== "captured") return Response.json({ error: "Only a captured Razorpay payment can be refunded." }, { status: 400 });
+  // refund_pending stays allowed so a failed Razorpay call can be retried safely.
+  if (order.status !== "paid" && order.status !== "refund_pending") {
+    return Response.json({ error: "Only an order waiting to pack can be cancelled and refunded." }, { status: 400 });
+  }
   const keyId = process.env.RAZORPAY_KEY_ID?.trim();
   const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
   if (!keyId || !keySecret) return Response.json({ error: "Razorpay is not configured." }, { status: 503 });
