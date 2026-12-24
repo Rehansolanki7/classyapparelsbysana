@@ -13,6 +13,7 @@ import { useOverlayDialog } from "../components/use-overlay-dialog";
 import { whatsappHref } from "../../lib/whatsapp";
 import { BAG_KEY, type BagItem, readStoredBag, writeStoredBag } from "../../lib/bag-storage";
 import { inPriceBand, priceBands } from "../../lib/price-bands";
+import { normalizeCatalogText } from "../../lib/catalog-search";
 
 function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
@@ -39,15 +40,15 @@ export default function ShopClient({ products, categories, settings, initialQuer
   const [hydrated, setHydrated] = useState(false);
   const closeBag = useCallback(() => setBagOpen(false), []);
   const bagDialogRef = useOverlayDialog<HTMLElement>(bagOpen, closeBag);
-  // Colours are typed in by hand ("BLACK", "Black", "black"), so list and match them ignoring case.
-  const colours = useMemo(() => [...new Map(products.map((product) => product.color.trim()).filter(Boolean).map((name) => [name.toLowerCase(), name])).values()].sort((a, b) => a.localeCompare(b)), [products]);
+  // Colours are typed in by hand ("BLACK", "Black", "black"), so list and match them ignoring case and Unicode styling.
+  const colours = useMemo(() => [...new Map(products.map((product) => product.color.trim()).filter(Boolean).map((name) => [normalizeCatalogText(name), name])).values()].sort((a, b) => a.localeCompare(b)), [products]);
   // Price options come from the real catalogue range, so the dropdown always matches what is on sale.
   const bands = useMemo(() => priceBands(products.map((product) => product.price)), [products]);
   const availableCategories = useMemo(() => categories.filter((category) => products.some((product) => product.categoryId === category.id)), [categories, products]);
   const visible = useMemo(() => products.filter((product) => {
-    const matchesQuery = `${product.name} ${product.color} ${product.description}`.toLowerCase().includes(query.trim().toLowerCase());
+    const matchesQuery = normalizeCatalogText(`${product.name} ${product.color} ${product.description}`).includes(normalizeCatalogText(query));
     const totalStock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0);
-    const matchesColour = colour === "all" || product.color.trim().toLowerCase() === colour.toLowerCase();
+    const matchesColour = colour === "all" || normalizeCatalogText(product.color) === normalizeCatalogText(colour);
     const matchesCategory = category === "all" || product.categorySlug === category;
     const matchesAvailability = availability === "all" || (availability === "in_stock" ? totalStock > 0 : totalStock === 0);
     const band = bands.find((item) => item.id === priceBand);
