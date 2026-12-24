@@ -1,5 +1,5 @@
 import type { AdminOrder, OrderCursor } from "./admin-order-data";
-import { matchesOrderFilter, type OrderFilter } from "./admin-order-filters";
+import { matchesOrderDateRange, matchesOrderFilter, type OrderFilter } from "./admin-order-filters";
 
 const EXPORT_BATCH_SIZE = 250;
 const headers = [
@@ -36,7 +36,7 @@ function orderLine(order: AdminOrder) {
 
 export async function buildOrdersCsv(
   getPage: (limit: number, before?: OrderCursor) => Promise<AdminOrder[]>,
-  filter?: { orderFilter: OrderFilter; search: string },
+  filter?: { orderFilter: OrderFilter; search: string; from?: string; to?: string },
 ) {
   const chunks = [`\uFEFF${csvLine(headers)}`];
   const search = filter?.search.trim().toLowerCase() ?? "";
@@ -44,7 +44,7 @@ export async function buildOrdersCsv(
   while (true) {
     const page = await getPage(EXPORT_BATCH_SIZE, before);
     for (const order of page) {
-      if (!filter || matchesOrderFilter(order, filter.orderFilter, search)) chunks.push(orderLine(order));
+      if (!filter || (matchesOrderFilter(order, filter.orderFilter, search) && matchesOrderDateRange(order.createdAt, filter.from ?? "", filter.to ?? ""))) chunks.push(orderLine(order));
     }
     if (page.length < EXPORT_BATCH_SIZE) break;
     const last = page[page.length - 1];
