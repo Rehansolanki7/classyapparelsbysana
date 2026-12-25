@@ -13,7 +13,7 @@ import { useOverlayDialog } from "../components/use-overlay-dialog";
 import { whatsappHref } from "../../lib/whatsapp";
 import { BAG_KEY, type BagItem, readStoredBag, writeStoredBag } from "../../lib/bag-storage";
 import { inPriceBand, priceBands } from "../../lib/price-bands";
-import { normalizeCatalogText } from "../../lib/catalog-search";
+import { matchesCatalogQuery, normalizeCatalogText } from "../../lib/catalog-search";
 
 function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
@@ -46,7 +46,7 @@ export default function ShopClient({ products, categories, settings, initialQuer
   const bands = useMemo(() => priceBands(products.map((product) => product.price)), [products]);
   const availableCategories = useMemo(() => categories.filter((category) => products.some((product) => product.categoryId === category.id)), [categories, products]);
   const visible = useMemo(() => products.filter((product) => {
-    const matchesQuery = normalizeCatalogText(`${product.name} ${product.color} ${product.description}`).includes(normalizeCatalogText(query));
+    const matchesQuery = matchesCatalogQuery(product, query);
     const totalStock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0);
     const matchesColour = colour === "all" || normalizeCatalogText(product.color) === normalizeCatalogText(colour);
     const matchesCategory = category === "all" || product.categorySlug === category;
@@ -147,7 +147,7 @@ export default function ShopClient({ products, categories, settings, initialQuer
       <ShopHeader bagCount={bagCount} bagOpen={bagOpen} onOpenBag={() => setBagOpen(true)} onSearch={() => searchRef.current?.focus()} helpHref={whatsappHref(whatsappMessage)} />
       <section className="shop-heading"><p className="kicker">The Sana edit</p><h1>Pieces worth<br /><em>making plans for.</em></h1><p>Small drops, honest phone photography and sizing help from a real person.</p></section>
       {availableCategories.length > 0 && <nav className="shop-category-filter" aria-label="Shop by category"><span>Shop by style</span><div><button type="button" className={category === "all" ? "active" : ""} aria-pressed={category === "all"} onClick={() => chooseCategory("all")}>All pieces</button>{availableCategories.map((item) => <button type="button" key={item.id} className={category === item.slug ? "active" : ""} aria-pressed={category === item.slug} onClick={() => chooseCategory(item.slug)}>{item.name}</button>)}</div></nav>}
-      <div className="shop-controls shop-controls-simple"><strong>Shop</strong><label><span className="sr-only">Search products</span><input id="shop-search" ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or colour" /></label><select aria-label="Filter by colour" value={colour} onChange={(event) => setColour(event.target.value)}><option value="all">All colours</option>{colours.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Filter by availability" value={availability} onChange={(event) => setAvailability(event.target.value)}><option value="all">Any stock</option><option value="in_stock">In stock</option><option value="sold_out">Sold out</option></select><select aria-label="Filter by price" value={priceBand} onChange={(event) => setPriceBand(event.target.value)}><option value="all">Any price</option>{bands.map((band) => <option key={band.id} value={band.id}>{band.label}</option>)}</select><span role="status" aria-live="polite">{visible.length} piece{visible.length === 1 ? "" : "s"}</span></div>
+      <div className="shop-controls shop-controls-simple"><strong>Shop</strong><label><span className="sr-only">Search products</span><input id="shop-search" ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name, colour or style" /></label><select aria-label="Filter by colour" value={colour} onChange={(event) => setColour(event.target.value)}><option value="all">All colours</option>{colours.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Filter by availability" value={availability} onChange={(event) => setAvailability(event.target.value)}><option value="all">Any stock</option><option value="in_stock">In stock</option><option value="sold_out">Sold out</option></select><select aria-label="Filter by price" value={priceBand} onChange={(event) => setPriceBand(event.target.value)}><option value="all">Any price</option>{bands.map((band) => <option key={band.id} value={band.id}>{band.label}</option>)}</select><span role="status" aria-live="polite">{visible.length} piece{visible.length === 1 ? "" : "s"}</span></div>
       {visible.length ? <section className="shop-grid">{visible.map((product) => {
         const stock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0);
         const sizes = product.variants.filter((variant) => variant.active && variant.stock > 0);
