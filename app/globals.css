@@ -601,8 +601,8 @@ footer a:hover, footer button:hover { color: white; }
 .search-overlay.open { transform: translateY(0); box-shadow: 0 20px 60px rgba(20,30,31,.14); }
 .search-top { display: flex; align-items: center; justify-content: space-between; color: var(--ink-soft); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
 .search-field { max-width: 900px; display: flex; align-items: center; gap: 18px; margin-top: 55px; border-bottom: 1px solid var(--ink); }
-.search-field input { width: 100%; border: 0; padding: 16px 0; outline: 0; background: transparent; font-family: var(--serif); font-size: clamp(28px, 4vw, 50px); }
-.search-field > button { width: 48px; height: 48px; border: 0; border-radius: 50%; background: var(--ink); color: white; cursor: pointer; font-size: 23px; }
+.search-field input { flex: 1 1 0; min-width: 0; width: 100%; border: 0; padding: 16px 0; outline: 0; background: transparent; font-family: var(--serif); font-size: clamp(28px, 4vw, 50px); }
+.search-field > button { flex: 0 0 48px; width: 48px; height: 48px; border: 0; border-radius: 50%; background: var(--ink); color: white; cursor: pointer; font-size: 23px; }
 .search-overlay > p { margin: 28px 0 12px; color: var(--ink-soft); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
 .search-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .search-chips button { border: 1px solid var(--line); border-radius: 20px; padding: 9px 13px; background: transparent; cursor: pointer; font-size: 12px; }
@@ -1533,7 +1533,6 @@ footer a:hover, footer button:hover { color: white; }
   .shop-category-filter { align-items: flex-start; flex-direction: column; gap: 10px; padding-block: 16px; }
   .shop-category-filter > div { width: 100%; }
   .shop-controls { grid-template-columns: 1fr; gap: 10px; padding-block: 20px; }
-  .shop-controls > span { display: none; }
   .shop-grid { grid-template-columns: 1fr 1fr; }
   .shop-help { grid-template-columns: 1fr; gap: 16px; }
   .shop-help .button { justify-self: start; }
@@ -1912,8 +1911,9 @@ footer > div:not(.footer-brand):not(.footer-bottom) { gap: 0; }
 @media (max-width: 700px) {
   .hero-slider-controls > div:first-child { gap: 6px; }
   .hero-slider-controls > div:first-child span { min-width: 44px; }
-  .shop-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .shop-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .shop-controls > strong, .shop-controls > label { grid-column: 1 / -1; }
+  .shop-controls > span { justify-self: end; }
   .shop-controls select { min-width: 0; }
   .shop-controls select, .shop-controls input { min-height: 44px; }
   .shop-heading { grid-template-columns: 1fr; gap: 12px; padding: 34px 24px 26px; }
