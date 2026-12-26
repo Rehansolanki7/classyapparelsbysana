@@ -10,11 +10,12 @@ function SearchIcon() {
   return <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>;
 }
 
-export default function ShopHeader({ bagCount, bagOpen, onOpenBag, onSearch, helpHref, back = { href: "/", label: "← Home" } }: {
+export default function ShopHeader({ bagCount, bagOpen, onOpenBag, onSearch, showSearch = true, helpHref, back = { href: "/", label: "← Home" } }: {
   bagCount: number;
   bagOpen?: boolean;
   onOpenBag?: () => void;
   onSearch?: () => void;
+  showSearch?: boolean;
   helpHref: string;
   back?: { href: string; label: string };
 }) {
@@ -26,9 +27,9 @@ export default function ShopHeader({ bagCount, bagOpen, onOpenBag, onSearch, hel
       <Link href={back.href} className="checkout-back">{back.label}</Link>
       <BrandLogo className="checkout-wordmark" priority />
       <div className="shop-header-actions">
-        {onSearch
+        {showSearch && (onSearch
           ? <button type="button" className="shop-header-search" onClick={onSearch} aria-label="Search products">{searchContent}</button>
-          : <Link href="/shop?focus=search" className="shop-header-search" aria-label="Search products">{searchContent}</Link>}
+          : <Link href="/shop?focus=search" className="shop-header-search" aria-label="Search products">{searchContent}</Link>)}
         <Link href="/wishlist">Wishlist</Link>
         <Link href="/account">My orders</Link>
         <Link href="/track-order">Track order</Link>
