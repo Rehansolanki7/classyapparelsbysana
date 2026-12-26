@@ -32,6 +32,7 @@ export default function ShopClient({ products, categories, settings, initialQuer
   const [colour, setColour] = useState("all");
   const [availability, setAvailability] = useState("all");
   const [priceBand, setPriceBand] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedSizes, setSelectedSizes] = useState<Record<string, string>>({});
   const [bag, setBag] = useState<BagItem[]>([]);
   const [bagOpen, setBagOpen] = useState(initialBagOpen);
@@ -57,6 +58,17 @@ export default function ShopClient({ products, categories, settings, initialQuer
   }), [products, query, category, colour, availability, priceBand, bands]);
   const selectedCategory = availableCategories.find((item) => item.slug === category);
   const whatsappMessage = `Hi Sana, I’m browsing the Classy Apparels shop${selectedCategory ? ` in ${selectedCategory.name}` : ""}${query.trim() ? ` and looking for ${query.trim()}` : ""}${colour !== "all" ? ` in ${colour}` : ""}. Could you help me choose a piece?`;
+
+  const filterCount = [colour, availability, priceBand].filter((value) => value !== "all").length;
+  const hasFilters = Boolean(query.trim()) || category !== "all" || filterCount > 0;
+
+  function clearFilters() {
+    setQuery(""); setCategory("all"); setColour("all"); setAvailability("all"); setPriceBand("all");
+    const params = new URLSearchParams(window.location.search);
+    params.delete("q"); params.delete("category");
+    router.replace(`/shop${params.size ? `?${params.toString()}` : ""}`, { scroll: false });
+    searchRef.current?.focus();
+  }
 
   function chooseCategory(slug: string) {
     setCategory(slug);
@@ -144,16 +156,21 @@ export default function ShopClient({ products, categories, settings, initialQuer
     <main className="shop-page">
       <div className="shop-content" inert={bagOpen || undefined} aria-hidden={bagOpen || undefined}>
       <div className="shop-announcement"><span>{settings.promotionText}</span><Link href={settings.promotionCtaHref}>{settings.promotionCtaLabel} →</Link></div>
-      <ShopHeader bagCount={bagCount} bagOpen={bagOpen} onOpenBag={() => setBagOpen(true)} onSearch={() => searchRef.current?.focus()} helpHref={whatsappHref(whatsappMessage)} />
+      <ShopHeader bagCount={bagCount} bagOpen={bagOpen} onOpenBag={() => setBagOpen(true)} showSearch={false} helpHref={whatsappHref(whatsappMessage)} />
       <section className="shop-heading"><p className="kicker">The Sana edit</p><h1>Pieces worth<br /><em>making plans for.</em></h1><p>Small drops, honest phone photography and sizing help from a real person.</p></section>
       {availableCategories.length > 0 && <nav className="shop-category-filter" aria-label="Shop by category"><span>Shop by style</span><div><button type="button" className={category === "all" ? "active" : ""} aria-pressed={category === "all"} onClick={() => chooseCategory("all")}>All pieces</button>{availableCategories.map((item) => <button type="button" key={item.id} className={category === item.slug ? "active" : ""} aria-pressed={category === item.slug} onClick={() => chooseCategory(item.slug)}>{item.name}</button>)}</div></nav>}
-      <div className="shop-controls shop-controls-simple"><strong>Shop</strong><label><span className="sr-only">Search products</span><input id="shop-search" ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name, colour or style" /></label><select aria-label="Filter by colour" value={colour} onChange={(event) => setColour(event.target.value)}><option value="all">All colours</option>{colours.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Filter by availability" value={availability} onChange={(event) => setAvailability(event.target.value)}><option value="all">Any stock</option><option value="in_stock">In stock</option><option value="sold_out">Sold out</option></select><select aria-label="Filter by price" value={priceBand} onChange={(event) => setPriceBand(event.target.value)}><option value="all">Any price</option>{bands.map((band) => <option key={band.id} value={band.id}>{band.label}</option>)}</select><span role="status" aria-live="polite">{visible.length} piece{visible.length === 1 ? "" : "s"}</span></div>
+      <div className={`shop-controls shop-controls-simple${filtersOpen ? " filters-open" : ""}`}>
+        <label className="shop-search-label"><span>Search products</span><input type="search" id="shop-search" ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, colour or style" /></label>
+        <button type="button" className="shop-filter-toggle" aria-expanded={filtersOpen} aria-controls="shop-filter-options" onClick={() => setFiltersOpen((open) => !open)}>Filters{filterCount > 0 ? ` (${filterCount})` : ""} <span aria-hidden="true">{filtersOpen ? "−" : "+"}</span></button>
+        <div className="shop-filter-options" id="shop-filter-options"><select aria-label="Filter by colour" value={colour} onChange={(event) => setColour(event.target.value)}><option value="all">All colours</option>{colours.map((item) => <option key={item} value={item}>{item}</option>)}</select><select aria-label="Filter by availability" value={availability} onChange={(event) => setAvailability(event.target.value)}><option value="all">Any stock</option><option value="in_stock">In stock</option><option value="sold_out">Sold out</option></select><select aria-label="Filter by price" value={priceBand} onChange={(event) => setPriceBand(event.target.value)}><option value="all">Any price</option>{bands.map((band) => <option key={band.id} value={band.id}>{band.label}</option>)}</select></div>
+        <div className="shop-filter-summary"><span role="status" aria-live="polite">{visible.length} piece{visible.length === 1 ? "" : "s"}</span>{hasFilters && <button type="button" onClick={clearFilters}>Clear all</button>}</div>
+      </div>
       {visible.length ? <section className="shop-grid">{visible.map((product) => {
         const stock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0);
         const sizes = product.variants.filter((variant) => variant.active && variant.stock > 0);
         const canBuy = product.hasSizes ? sizes.length > 0 : product.variants.some((variant) => variant.active && variant.stock > 0);
         return <article className="shop-card" key={product.id}><Link href={`/products/${product.slug}`} className="shop-card-image" tabIndex={-1} aria-hidden="true"><img src={product.images[0]} alt={product.name} loading="lazy" decoding="async" />{stock <= 3 && <span>{stock === 0 ? "Sold out" : `Only ${stock} left`}</span>}</Link><div><p>{[product.category, product.color].filter(Boolean).join(" · ") || "Sana edit"}</p><h2><Link href={`/products/${product.slug}`}>{product.name}</Link></h2><div className="shop-price"><strong>{money(product.price)}</strong>{product.compareAt > product.price && <del>{money(product.compareAt)}</del>}</div><p className="card-sizes">{product.hasSizes ? (sizes.map((variant) => variant.size).join(" · ") || "Restocking soon") : "Free-size · no size needed"}</p><div className="shop-quick-add">{product.hasSizes ? <label><span className="sr-only">Choose size for {product.name}</span><SizeSelect value={selectedSizes[product.id] ?? ""} options={sizes} onChange={(size) => { setSelectedSizes((current) => ({ ...current, [product.id]: size })); setNoticeId(""); }} label={`Choose size for ${product.name}`} disabled={!sizes.length || !hydrated} /></label> : <span className="no-size-quick-add">No size needed</span>}<button onClick={() => addToBag(product)} disabled={!canBuy || !hydrated}>Add to bag<span className="sr-only">: {product.name}</span></button></div>{noticeId === product.id && <p className="quick-add-notice" role="alert">{product.hasSizes ? "Choose a size first." : "This piece is sold out."}</p>}</div></article>;
-      })}</section> : <div className="shop-empty"><h2>{selectedCategory && !query.trim() && colour === "all" && availability === "all" && priceBand === "all" ? `No pieces in ${selectedCategory.name} yet.` : "No pieces match those filters."}</h2><button className="text-link" onClick={() => { setQuery(""); setColour("all"); setAvailability("all"); setPriceBand("all"); if (category !== "all") chooseCategory("all"); }}>Clear all filters</button></div>}
+      })}</section> : <div className="shop-empty"><h2>{selectedCategory && !query.trim() && colour === "all" && availability === "all" && priceBand === "all" ? `No pieces in ${selectedCategory.name} yet.` : "No pieces match those filters."}</h2><button className="text-link" onClick={clearFilters}>Clear all filters</button></div>}
       <section className="shop-help"><div><p className="kicker">Not sure about fit?</p><h2>Sana can help you choose.</h2></div><p>Send your usual size or measurements on WhatsApp. We’ll compare them with the garment before you order.</p><a className="button button-dark" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Ask on WhatsApp</a></section>
       <footer className="shop-footer"><span>© 2026 Classy Apparels by Sana</span><div><Link href="/account">My orders</Link><Link href="/track-order">Track order</Link><Link href="/policies">Shipping · Exchanges · Privacy</Link></div></footer>
 
