@@ -171,6 +171,8 @@ export const instagramImports = mysqlTable("instagram_imports", {
   caption: text("caption").notNull().default(""),
   mediaType: varchar("media_type", { length: 20 }).notNull().default("IMAGE"),
   imageKey: varchar("image_key", { length: 300 }).notNull().default(""),
+  /** Every saved photo of the post, comma-separated and in order (the first equals imageKey). */
+  imageKeys: varchar("image_keys", { length: 1000 }).notNull().default(""),
   sourceUrl: varchar("source_url", { length: 500 }).notNull().default(""),
   permalink: varchar("permalink", { length: 500 }).notNull().default(""),
   status: mysqlEnum("status", ["pending", "imported", "ignored"]).notNull().default("pending"),
@@ -178,6 +180,15 @@ export const instagramImports = mysqlTable("instagram_imports", {
   publishedAt: datetime("published_at", { mode: "string" }),
   createdAt,
 }, (table) => [uniqueIndex("instagram_imports_media_unique").on(table.instagramMediaId), index("instagram_imports_status_idx").on(table.status, table.createdAt)]);
+
+/** One row: the Instagram token after automatic renewal. The environment token seeds it (seedHash detects a newly pasted one). */
+export const instagramConnection = mysqlTable("instagram_connection", {
+  id: int("id").primaryKey(),
+  accessToken: varchar("access_token", { length: 600 }).notNull(),
+  seedHash: varchar("seed_hash", { length: 64 }).notNull(),
+  expiresAt: datetime("expires_at", { mode: "string" }).notNull(),
+  updatedAt,
+});
 
 export const orders = mysqlTable("orders", {
   id: varchar("id", { length: 36 }).primaryKey(),

@@ -26,6 +26,8 @@ const activityWording: Record<string, { label: string; summary: string }> = {
   "admin.shipping_rates_publish_failed": { label: "Shipping price update failed", summary: "The delivery prices were not saved, so customers still see the previous prices." },
   "admin.order_legal_hold_enabled": { label: "Order legal hold enabled", summary: "The order is on legal hold, so automatic data cleanup will skip it." },
   "admin.order_legal_hold_removed": { label: "Order legal hold removed", summary: "The order's legal hold was removed, so normal data cleanup applies again." },
+  "instagram.sync_failed": { label: "Instagram check failed", summary: "New Instagram posts could not be fetched, so no drafts were created. The Instagram connection may need to be renewed." },
+  "instagram.token_renewal_failed": { label: "Instagram connection nearly expired", summary: "The Instagram connection could not renew itself and expires soon. Generate a new token and update it in the hosting settings." },
   "checkout.reservation_released_by_customer": { label: "Bag reservation released", summary: "A customer left checkout, so the stock held for them was released." },
   "checkout.reservation_cleanup_failed": { label: "Stock hold could not be released", summary: "A temporary stock hold could not be released automatically after a checkout problem." },
   "checkout.reservation_failed": { label: "Bag reservation failed", summary: "The selected stock could not be reserved, so payment was not opened." },

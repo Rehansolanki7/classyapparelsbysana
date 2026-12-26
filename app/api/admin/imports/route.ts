@@ -1,12 +1,9 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "../../../../db";
-import { instagramImports, productImages, products, productVariants } from "../../../../db/schema";
+import { instagramImports } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
+import { createDraftFromImport } from "../../../../lib/instagram";
 import { uploadUrl } from "../../../../lib/uploads";
-
-function slugify(value: string) {
-  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
-}
 
 export async function GET(request: Request) {
   const rejected = await rejectUnlessAdmin(request);
@@ -33,27 +30,6 @@ export async function POST(request: Request) {
     return Response.json({ ok: true });
   }
 
-  const firstLine = item.caption.split("\n").find((line) => line.trim())?.trim().slice(0, 100) || "Instagram product";
-  const productId = crypto.randomUUID();
-  const slug = `${slugify(firstLine) || "instagram-product"}-${item.instagramMediaId.slice(-6).toLowerCase()}`;
-  const imageUrl = item.imageKey ? uploadUrl(item.imageKey) : item.sourceUrl;
-  await db.transaction(async (tx) => {
-    await tx.insert(products).values({
-      id: productId,
-      slug,
-      name: firstLine,
-      subtitle: "Imported from Instagram",
-      description: item.caption,
-      pricePaise: 0,
-      status: "draft",
-      primaryImage: imageUrl,
-      source: "instagram",
-      instagramMediaId: item.instagramMediaId,
-      instagramPermalink: item.permalink,
-    });
-    await tx.insert(productImages).values({ productId, url: imageUrl, alt: firstLine, position: 0 });
-    await tx.insert(productVariants).values(["S", "M", "L", "XL", "XXL", "XXXL", "4XL"].map((size) => ({ productId, size, sku: `CAS-${productId.slice(0, 6).toUpperCase()}-${size}`, stock: 0 })));
-    await tx.update(instagramImports).set({ status: "imported", importedProductId: productId }).where(eq(instagramImports.id, item.id));
-  });
+  const productId = await createDraftFromImport(item);
   return Response.json({ productId }, { status: 201 });
 }

@@ -55,6 +55,7 @@ The local fallback catalogue is disabled by default. Keep `ALLOW_CATALOG_FALLBAC
 - `UPLOAD_DIR` and `UPLOAD_PUBLIC_PATH` for product media.
 - Razorpay credentials and webhook secret.
 - Optional Instagram and analytics integration values.
+- Instagram auto-drafts (optional): `INSTAGRAM_ACCESS_TOKEN` (long-lived Instagram User token) and `INSTAGRAM_USER_ID`. Schedule `POST /api/jobs/instagram` every 30 minutes with the header `Authorization: Bearer <RETENTION_JOB_SECRET>` (the same secret as `/api/jobs/retention`). New photo posts become private draft products; reels are skipped. The token renews itself every ~30 days and the renewed copy is kept in the `instagram_connection` table.
 
 Do not copy production values into this repository. Use the deployment provider's secret/environment-variable manager.
 

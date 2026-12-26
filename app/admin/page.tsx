@@ -11,6 +11,7 @@ import { uploadUrl } from "../../lib/uploads";
 import { getStorefrontSettings } from "../../lib/storefront-settings";
 import { getShippingConfiguration } from "../../lib/shipping";
 import { DEFAULT_ADMIN_ORDER_LIMIT } from "../../lib/admin-order-filters";
+import { instagramConfigured } from "../../lib/instagram";
 import AdminDashboard from "./admin-dashboard";
 
 export const dynamic = "force-dynamic";
@@ -62,5 +63,5 @@ export default async function AdminPage() {
       return { ...event, detail: `Order ${order.orderNumber} · Products: ${itemSummary} · Historical record: payment order was unavailable` };
     });
   } catch { /* The setup card in the dashboard is still useful before MySQL is connected. */ }
-  return <AdminDashboard user={user} initialProducts={products} initialCategories={initialCategories} initialImports={imports} initialOrders={recentOrders} initialCoupons={initialCoupons} signOutPath="/logout" notificationConfigured={orderNotificationsConfigured()} initialStorefrontSettings={storefrontSettings} initialEvents={recentEvents} initialShippingConfiguration={shippingConfiguration} />;
+  return <AdminDashboard user={user} initialProducts={products} initialCategories={initialCategories} initialImports={imports} initialOrders={recentOrders} initialCoupons={initialCoupons} signOutPath="/logout" notificationConfigured={orderNotificationsConfigured()} instagramConnected={instagramConfigured()} initialStorefrontSettings={storefrontSettings} initialEvents={recentEvents} initialShippingConfiguration={shippingConfiguration} />;
 }
