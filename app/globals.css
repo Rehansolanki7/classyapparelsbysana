@@ -1489,8 +1489,10 @@ footer a:hover, footer button:hover { color: white; }
 .product-choice-heading { display: flex; justify-content: space-between; margin-bottom: 12px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
 .product-choice-heading button { border: 0; border-bottom: 1px solid currentColor; padding: 0; background: transparent; color: var(--aqua-deep); cursor: pointer; font-size: inherit; letter-spacing: inherit; text-transform: inherit; }
 .inline-size-guide { margin-bottom: 14px; padding: 12px; border: 1px solid var(--line); background: #f5f1ea; }
-.inline-size-guide > div { display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 2px; border-bottom: 1px solid var(--line); text-align: center; font-family: var(--serif); font-size: 12px; }
-.inline-size-guide > div:first-child { font-family: var(--sans); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; }
+.inline-size-guide table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.inline-size-guide th, .inline-size-guide td { padding: 6px 2px; border-bottom: 1px solid var(--line); text-align: center; font-family: var(--serif); font-size: 12px; }
+.inline-size-guide thead th { font-family: var(--sans); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; }
+.inline-size-guide tbody th { font-weight: 400; }
 .inline-size-guide small { display: block; margin-top: 8px; color: var(--ink-soft); font-size: 12px; }
 .product-page-copy .size-options { grid-template-columns: repeat(7, 1fr); }
 .stock-note { margin: 9px 0 0; color: var(--berry); font-size: 12px; }
