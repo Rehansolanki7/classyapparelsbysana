@@ -126,7 +126,14 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
           <dl><div><dt>Colour</dt><dd>{product.color || "As shown"}</dd></div><div><dt>Fabric</dt><dd>{fabric || "Ask Sana before ordering"}</dd></div><div><dt>Includes</dt><dd>{product.includes}</dd></div></dl>
           {product.hasSizes ? <>
             <div className="product-choice-heading"><strong>Choose size</strong><button type="button" onClick={() => setShowGuide(!showGuide)} aria-expanded={showGuide} aria-controls="product-size-guide">Size guide</button></div>
-            {showGuide && <div className="inline-size-guide" id="product-size-guide"><div><strong>Size</strong><strong>Bust</strong><strong>Waist</strong><strong>Hip</strong></div>{[["S","36","32","40"],["M","38","34","42"],["L","40","36","44"],["XL","42","38","46"],["XXL","44","40","48"],["XXXL","46","42","50"],["4XL","48","44","52"]].map((row) => <div key={row[0]}>{row.map((value) => <span key={value}>{value}</span>)}</div>)}<small>General body measurements in inches. Fit can vary by piece—ask Sana before ordering if you are between sizes.</small></div>}
+            <div className="inline-size-guide" id="product-size-guide" hidden={!showGuide}>
+              <table>
+                <caption className="sr-only">General body measurements in inches</caption>
+                <thead><tr><th scope="col">Size</th><th scope="col">Bust</th><th scope="col">Waist</th><th scope="col">Hip</th></tr></thead>
+                <tbody>{[["S","36","32","40"],["M","38","34","42"],["L","40","36","44"],["XL","42","38","46"],["XXL","44","40","48"],["XXXL","46","42","50"],["4XL","48","44","52"]].map(([label, ...measurements]) => <tr key={label}><th scope="row">{label}</th>{measurements.map((value, index) => <td key={index}>{value}</td>)}</tr>)}</tbody>
+              </table>
+              <small>General body measurements in inches. Fit can vary by piece—ask Sana before ordering if you are between sizes.</small>
+            </div>
             <div className="size-options" ref={sizeGroupRef} role="group" aria-label="Sizes">{product.variants.filter((variant) => variant.active).map((variant) => <button type="button" key={variant.id} className={`${size === variant.size ? "selected" : ""}${variant.stock <= 0 ? " sold-out" : ""}`.trim()} onClick={() => { setSize(variant.size); setQuantity((current) => Math.max(1, Math.min(current, variant.stock))); }} aria-pressed={size === variant.size} aria-label={variant.stock <= 0 ? `${variant.size}, sold out. Select to be notified when it returns` : undefined}>{variant.size}</button>)}</div>
             {!availableVariants.length && <p className="stock-note">No sizes currently available.</p>}
             {size && selectedStock <= 3 && selectedStock > 0 && <p className="stock-note">Only {selectedStock} left in {size}</p>}
