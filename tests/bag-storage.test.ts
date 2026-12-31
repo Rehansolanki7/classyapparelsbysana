@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addBagQuantity, BAG_LIMIT, readStoredBag, removePurchasedBagItems, writeStoredBag, type BagItem } from "../lib/bag-storage";
+import { addBagQuantity, bagForCatalog, BAG_LIMIT, readStoredBag, removePurchasedBagItems, writeStoredBag, type BagItem } from "../lib/bag-storage";
 import { formatPaise, formatRupees } from "../lib/money";
 import { validateAddress } from "../lib/customer";
 
@@ -43,4 +43,35 @@ test("currency formatting retains paise and international address rules match ch
   const input = { recipientName: "A Customer", phone: "1234567890", addressLine1: "1 Market Street", city: "Toronto", state: "Ontario", countryCode: "CA", postalCode: "M5V 2T6" };
   assert.ok("error" in validateAddress(input));
   assert.ok(!("error" in validateAddress({ ...input, phone: "+1 234 567 890" })));
+});
+
+test("adding a new piece reports the available quantity when stock is low", () => {
+  assert.deepEqual(addBagQuantity([], item("new", "M", 4), 2), {
+    items: [item("new", "M", 2)], added: 2, reason: "quantity-limit",
+  });
+});
+
+test("saved quantities survive stock holds, removed products and inactive sizes without entering checkout", () => {
+  const saved = [item("held"), item("missing"), item("inactive"), item("limited", "M", 3)];
+  const product = (id: string, stock: number, active = true) => ({ id, price: 100, variants: [{ size: "M", stock, active }] });
+  const current = bagForCatalog(saved, [product("held", 0), product("inactive", 3, false), product("limited", 1)]);
+  assert.equal(current.lines.length, 4);
+  assert.deepEqual(current.checkoutItems, [item("limited")]);
+  assert.equal(current.bagSubtotal, 100);
+  assert.deepEqual(bagForCatalog(saved, []).checkoutItems, []);
+  const restored = bagForCatalog(saved, saved.map(({ productId }) => product(productId, 5)));
+  assert.deepEqual(restored.checkoutItems, [item("held"), item("missing"), item("inactive"), item("limited", "M", 3)]);
+});
+
+test("silent rejection by a browser does not report the bag as saved", () => {
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: { getItem: () => null, setItem: () => {} } } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { get cookie() { return "unrelated=value"; }, set cookie(_value: string) {} } });
+  try {
+    assert.equal(writeStoredBag([item("not-stored")]), false);
+  } finally {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
+    Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
+  }
 });
