@@ -99,7 +99,10 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
       setBagNotice(result.reason === "bag-full" ? "Your bag is full (10 different pieces). Remove a piece before adding another." : "You already have the maximum available quantity of this size in your bag.");
       return;
     }
-    writeStoredBag(result.items);
+    if (!writeStoredBag(result.items)) {
+      setBagNotice("Your browser could not save this piece. Allow site storage or use Buy securely.");
+      return;
+    }
     setBagCount(result.items.reduce((sum, item) => sum + item.quantity, 0));
     setBagNotice(`Added ${result.added} to your bag${product.hasSizes ? ` in size ${variant.size}` : ""}.${result.reason === "quantity-limit" ? " The maximum available quantity is already in your bag." : ""}`);
   }

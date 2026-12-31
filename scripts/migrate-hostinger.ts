@@ -19,10 +19,6 @@ async function seed(connection: Awaited<ReturnType<typeof createConnection>>) {
     "INSERT IGNORE INTO products (id, slug, name, subtitle, description, price_paise, compare_at_paise, category_id, status, color, fabric, includes, care, primary_image, packed_weight_grams, featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, true)",
     [id, "sea-mist-3-piece-suit-set", "Sea Mist 3-Piece Suit Set", "The first Sana edit", "A soft aqua three-piece set with whimsical florals, appliqué details and a statement printed dupatta. Easy to dress up, effortless to live in.", 249900, 289900, "category-3-piece-sets", "Aqua", "Confirm in admin", "Kurta, trousers and printed dupatta", "Gentle hand wash separately in cold water. Dry in shade.", "/products/sea-mist-01.webp", 780],
   );
-  // Repair the starter row on deployments that already ran the migration
-  // before the packed weight was added to the seed insert.
-  await connection.execute("UPDATE products SET packed_weight_grams = ? WHERE id = ? AND packed_weight_grams = 0", [780, id]);
-  await connection.execute("UPDATE products SET category_id = ? WHERE id = ? AND category_id IS NULL", ["category-3-piece-sets", id]);
   const images = ["01", "02", "03", "04", "05", "06", "07"];
   for (const [position, suffix] of images.entries()) await connection.execute("INSERT IGNORE INTO product_images (product_id, url, alt, position) VALUES (?, ?, ?, ?)", [id, `/products/sea-mist-${suffix}.webp`, `Sea Mist 3-Piece Suit Set, view ${position + 1}`, position]);
   const sizes = ["S", "M", "L", "XL", "XXL", "XXXL", "4XL"];
@@ -53,7 +49,8 @@ async function main() {
       await connection.execute("INSERT INTO _classy_migrations (version) VALUES (?)", [version]);
       console.log(`Applied database migration ${version}.`);
     }
-    // Production rebuilds must never restore a curated or removed gallery.
+    // Migrations 0005 and 0008 backfill existing weights and categories once.
+    // Never reapply demo defaults to a curated catalogue on a rebuild.
     if (process.env.SEED_DEMO_CATALOG === "true") {
       const [rows] = await connection.query("SELECT 1 FROM products LIMIT 1");
       const [seeded] = await connection.query("SELECT 1 FROM _classy_migrations WHERE version = 'demo_catalog_v1'");

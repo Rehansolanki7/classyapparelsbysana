@@ -11,6 +11,7 @@ import BrandLogo from "../components/brand-logo";
 import SizeSelect from "../components/size-select";
 import { readStoredBag, writeStoredBag, removePurchasedBagItems, type BagItem } from "../../lib/bag-storage";
 import { formatRupees } from "../../lib/money";
+import { loadRazorpay, shippingRupees } from "./payment";
 
 export type CheckoutSelection = { productId: string; size: string; quantity: number };
 type SavedAddress = { id: string; label: string; recipientName: string; phone: string; addressLine1: string; addressLine2: string; city: string; state: string; countryCode: string; postalCode: string; isDefault: boolean };
@@ -44,35 +45,6 @@ declare global {
 
 function money(value: number) {
   return formatRupees(value);
-}
-
-function loadRazorpay() {
-  if (window.Razorpay) return Promise.resolve(true);
-  return new Promise<boolean>((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
-    let settled = false;
-    const script = existing ?? document.createElement("script");
-    const timeout = window.setTimeout(() => finish(false), 15_000);
-    const finish = (loaded: boolean) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeout);
-      script.onload = null;
-      script.onerror = null;
-      if (!loaded || !window.Razorpay) script.remove();
-      resolve(loaded && Boolean(window.Razorpay));
-    };
-    if (existing) {
-      existing.onload = () => finish(true);
-      existing.onerror = () => finish(false);
-      return;
-    }
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.async = true;
-    script.onload = () => finish(true);
-    script.onerror = () => finish(false);
-    document.head.appendChild(script);
-  });
 }
 
 export default function CheckoutClient({
@@ -231,11 +203,15 @@ export default function CheckoutClient({
       const response = await fetch(`/api/shipping/serviceability?countryCode=${encodeURIComponent(form.countryCode)}&postalCode=${encodeURIComponent(form.postalCode)}&state=${encodeURIComponent(form.state)}&cartWeightGrams=${cartWeightGrams}`);
       const result = await readJsonResponse<{ serviceable?: boolean; manualQuoteRequired?: boolean; shippingPaise?: number; deliveryDaysMin?: number; deliveryDaysMax?: number; note?: string }>(response);
       if (requestId !== shippingRequest.current || requestKey !== shippingKey.current) return;
-      setShippingQuote(response.ok && result.serviceable ? { subtotal, cartWeightGrams, shipping: (result.shippingPaise ?? 0) / 100 } : null);
+      const amount = response.ok && result.serviceable === true ? shippingRupees(result.shippingPaise) : null;
+      setShippingQuote(amount === null ? null : { subtotal, cartWeightGrams, shipping: amount });
       const missingWeight = cartWeightGrams <= 0;
       setPackedWeightMissing(missingWeight);
       setManualShippingNeeded(Boolean(result.manualQuoteRequired) && !missingWeight);
-      setDeliveryNote(result.note || (response.ok && result.serviceable ? `Delivery estimate: ${result.deliveryDaysMin}–${result.deliveryDaysMax} working days.` : "Delivery availability could not be confirmed. Please message Sana for help."));
+      const estimate = result.deliveryDaysMin != null && result.deliveryDaysMax != null
+        ? `Delivery estimate: ${result.deliveryDaysMin}–${result.deliveryDaysMax} working days.` : "";
+      setDeliveryNote(result.serviceable && amount === null ? "Shipping could not be confirmed. Please check your delivery details."
+        : result.note || (amount !== null ? estimate : "Delivery availability could not be confirmed. Please message Sana for help."));
     } catch {
       if (requestId !== shippingRequest.current || requestKey !== shippingKey.current) return;
       setShippingQuote(null);
@@ -350,10 +326,14 @@ export default function CheckoutClient({
         throw new Error(order.error || "Checkout is temporarily unavailable. Please try again; no payment was taken.");
       }
       const serverSubtotal = (order.subtotalPaise ?? Math.round(subtotal * 100)) / 100;
-      const serverShipping = (order.shippingPaise ?? 0) / 100;
+      const serverShipping = shippingRupees(order.shippingPaise);
       const serverDiscount = (order.discountPaise ?? 0) / 100;
       const serverTotalPaise = Number(order.amount) || 0;
       localOrderId = order.localOrderId ?? "";
+      if (serverShipping === null) {
+        setShippingQuote(null);
+        throw new Error("Shipping could not be confirmed. Please try again before paying.");
+      }
       if (serverTotalPaise && serverTotalPaise !== Math.round(total * 100)) {
         if (localOrderId) await cancelCheckout(localOrderId);
         setShippingQuote({ subtotal: serverSubtotal, cartWeightGrams: order.cartWeightGrams ?? cartWeightGrams, shipping: serverShipping });
@@ -362,7 +342,7 @@ export default function CheckoutClient({
         setBusy(false);
         return;
       }
-      if (typeof order.shippingPaise === "number") setShippingQuote({ subtotal: serverSubtotal, cartWeightGrams: order.cartWeightGrams ?? cartWeightGrams, shipping: serverShipping });
+      setShippingQuote({ subtotal: serverSubtotal, cartWeightGrams: order.cartWeightGrams ?? cartWeightGrams, shipping: serverShipping });
       if (typeof order.discountPaise === "number") setDiscount(serverDiscount);
       const loaded = await loadRazorpay();
       if (!loaded || !window.Razorpay || !order.keyId || !order.razorpayOrderId || !order.localOrderId || !order.amount || !order.currency) throw new Error("Secure payment window could not load. Please try again.");

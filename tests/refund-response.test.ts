@@ -29,13 +29,24 @@ test("an earlier refund webhook wins over a late pending response", {
     id, orderNumber: "CAS" + Date.now(), customerName: "Test", email: "sample@example.test",
     phone: "0000000000", addressLine1: "Sample", city: "Sample", state: "Sample",
     postalCode: "400001", subtotalPaise: 249900, totalPaise: 249900,
-    razorpayPaymentId: "test-" + id, status: "refund_pending", paymentStatus: "captured",
+    razorpayPaymentId: "test-" + id, status: "paid", paymentStatus: "captured",
   });
+  let attempts = 0;
   t.mock.method(globalThis, "fetch", async () => {
+    attempts += 1;
+    if (attempts === 1) return Response.json({ error: "Try again" }, { status: 503 });
     assert.equal(await completeRefundOnce(id, refundId), true);
     return Response.json({ id: refundId, status: "pending" });
   });
+  assert.equal(await requestFullRefund(id), "not_eligible");
+  assert.equal(attempts, 0);
+  await db.update(orders).set({ status: "refund_pending" }).where(eq(orders.id, id));
+  assert.equal(await requestFullRefund(id), "failed");
+  const [failed] = await db.select().from(orders).where(eq(orders.id, id));
+  assert.equal(failed.status, "refund_pending");
+  assert.equal(failed.refundId, null);
   assert.equal(await requestFullRefund(id), "processed");
+  assert.equal(attempts, 2);
   assert.equal(await recordPendingRefund(id, refundId), "processed");
   assert.equal(await recordPendingRefund(id, "unrelated"), "failed");
   const [row] = await db.select().from(orders).where(eq(orders.id, id));
