@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { photo } from "../../lib/photo";
-import { useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import type { CatalogProduct } from "../../lib/catalog";
 import type { ManagedCategory } from "../../lib/categories";
 import type { StorefrontSettings } from "../../lib/storefront-settings";
@@ -22,25 +22,22 @@ function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
 }
 
-export default function ShopClient({ products, categories, settings, initialQuery, initialCategorySlug, initialColour = "all", initialAvailability = "all", initialPriceBand = "all", initialSize = "all", initialSort = "featured", initialSingleColumn = false, initialBagOpen = false, initialFocusSearch = false }: { products: CatalogProduct[]; categories: ManagedCategory[]; settings: StorefrontSettings; initialQuery: string; initialCategorySlug: string; initialColour?: string; initialAvailability?: string; initialPriceBand?: string; initialSize?: string; initialSort?: string; initialSingleColumn?: boolean; initialBagOpen?: boolean; initialFocusSearch?: boolean }) {
-  const router = useRouter();
-  const [query, setQuery] = useState(initialQuery);
-  const validCategory = (slug: string) => categories.some((item) => item.slug === slug) ? slug : "all";
-  const [category, setCategory] = useState(() => validCategory(initialCategorySlug));
-  const [urlCategory, setUrlCategory] = useState(initialCategorySlug);
-  const [urlQuery, setUrlQuery] = useState(initialQuery);
-  const filterSignature = `${initialColour}|${initialAvailability}|${initialPriceBand}|${initialSize}|${initialSort}|${initialSingleColumn}`;
-  const [urlFilterSignature, setUrlFilterSignature] = useState(filterSignature);
-  // Back/forward or a fresh /shop?category= link changes the URL props; keep the other filters the shopper set.
-  if (urlCategory !== initialCategorySlug) { setUrlCategory(initialCategorySlug); setCategory(validCategory(initialCategorySlug)); }
-  if (urlQuery !== initialQuery) { setUrlQuery(initialQuery); setQuery(initialQuery); }
-  const [colour, setColour] = useState(initialColour);
-  const [availability, setAvailability] = useState(initialAvailability);
-  const [priceBand, setPriceBand] = useState(initialPriceBand);
-  const [sizeFilter, setSizeFilter] = useState(initialSize);
-  const [sort, setSort] = useState(initialSort);
-  const [singleColumn, setSingleColumn] = useState(initialSingleColumn);
-  if (urlFilterSignature !== filterSignature) { setUrlFilterSignature(filterSignature); setColour(initialColour); setAvailability(initialAvailability); setPriceBand(initialPriceBand); setSizeFilter(initialSize); setSort(initialSort); setSingleColumn(initialSingleColumn); }
+export default function ShopClient({ products, categories, settings, initialBagOpen = false, initialFocusSearch = false }: { products: CatalogProduct[]; categories: ManagedCategory[]; settings: StorefrontSettings; initialBagOpen?: boolean; initialFocusSearch?: boolean }) {
+  // Filter changes are local. Read the live query on Back instead of resetting
+  // several controls from a server response for an earlier selection.
+  const params = useSearchParams();
+  const categorySlug = params.get("category");
+  const category = categorySlug && categories.some((item) => item.slug === categorySlug) ? categorySlug : "all";
+  const colour = params.get("colour") || "all";
+  const availability = params.get("availability") || "all";
+  const priceBand = params.get("price") || "all";
+  const sizeFilter = params.get("size") || "all";
+  const sort = params.get("sort") || "featured";
+  const singleColumn = params.get("view") === "single";
+  const urlQuery = (params.get("q") || "").slice(0, 100);
+  const [query, setInput] = useState(urlQuery);
+  const [lastQuery, setLastQuery] = useState(urlQuery);
+  if (lastQuery !== urlQuery) { setLastQuery(urlQuery); setInput(urlQuery); }
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedSizes, setSelectedSizes] = useState<Record<string, string>>({});
   const [bag, setBag] = useState<BagItem[]>([]);
@@ -73,20 +70,22 @@ export default function ShopClient({ products, categories, settings, initialQuer
   const filterCount = [colour, availability, priceBand, sizeFilter].filter((value) => value !== "all").length;
   const hasFilters = Boolean(query.trim()) || category !== "all" || filterCount > 0;
 
-  const updateShopUrl = useCallback((options: { search?: string; categoryOverride?: string; mode?: "push" | "replace" } = {}) => {
-    const params = new URLSearchParams(window.location.search);
-    const values: [string, string][] = [["q", query.trim()], ["category", (options.categoryOverride ?? category) === "all" ? "" : options.categoryOverride ?? category], ["colour", colour === "all" ? "" : colour], ["availability", availability === "all" ? "" : availability], ["price", priceBand === "all" ? "" : priceBand], ["size", sizeFilter === "all" ? "" : sizeFilter], ["sort", sort === "featured" ? "" : sort], ["view", singleColumn ? "single" : ""]];
-    for (const [key, value] of values) value ? params.set(key, value) : params.delete(key);
-    if (options.search !== undefined) options.search ? params.set("q", options.search) : params.delete("q");
-    const href = `/shop${params.size ? `?${params.toString()}` : ""}`;
+  function updateShopUrl(changes: Record<string, string>, push = false) {
+    const next = new URLSearchParams(window.location.search);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    const href = next.size ? `/shop?${next}` : "/shop";
     if (href === window.location.pathname + window.location.search) return;
-    if (options.mode === "push") router.push(href, { scroll: false });
-    else router.replace(href, { scroll: false });
-  }, [query, category, colour, availability, priceBand, sizeFilter, sort, singleColumn, router]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => updateShopUrl(), 80);
-    return () => window.clearTimeout(timer);
-  }, [updateShopUrl]);
+    if (push) window.history.pushState(null, "", href);
+    else window.history.replaceState(null, "", href);
+  }
+  function setQuery(value: string) {
+    const q = value.slice(0, 100);
+    setInput(q);
+    updateShopUrl({ q });
+  }
 
   function productHref(slug: string) {
     const params = new URLSearchParams();
@@ -108,13 +107,13 @@ export default function ShopClient({ products, categories, settings, initialQuer
   useEffect(() => { try { const y = Number(sessionStorage.getItem("classy-shop-scroll")); if (y > 0) { window.scrollTo(0, y); sessionStorage.removeItem("classy-shop-scroll"); } } catch { /* Native browser restoration remains available. */ } }, []);
 
   function clearFilters() {
-    setQuery(""); setCategory("all"); setColour("all"); setAvailability("all"); setPriceBand("all"); setSizeFilter("all");
+    setInput("");
+    updateShopUrl({ q: "", category: "", colour: "", availability: "", price: "", size: "" });
     searchRef.current?.focus();
   }
 
   function chooseCategory(slug: string) {
-    setCategory(slug);
-    updateShopUrl({ mode: "push", categoryOverride: slug });
+    updateShopUrl({ category: slug === "all" ? "" : slug }, true);
   }
 
   useEffect(() => {
@@ -135,7 +134,7 @@ export default function ShopClient({ products, categories, settings, initialQuer
   }, [bagOpen]);
 
   const { lines, checkoutItems, bagSubtotal } = useMemo(() => bagForCatalog(bag, products), [bag, products]);
-  const bagCount = bag.reduce((sum, item) => sum + item.quantity, 0);
+  const bagCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
   const checkoutHref = `/checkout?cart=${encodeURIComponent(JSON.stringify(checkoutItems))}`;
 
   function saveBag(next: BagItem[]) {
@@ -181,9 +180,9 @@ export default function ShopClient({ products, categories, settings, initialQuer
       <div className={`shop-controls shop-controls-simple${filtersOpen ? " filters-open" : ""}`}>
         <label className="shop-search-label"><span>Search products</span><input type="search" id="shop-search" ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, colour or style" /></label>
         <button type="button" className="shop-filter-toggle" aria-expanded={filtersOpen} aria-controls="shop-filter-options" onClick={() => setFiltersOpen((open) => !open)}>Filters{filterCount > 0 ? ` (${filterCount})` : ""} <span aria-hidden="true">{filtersOpen ? "−" : "+"}</span></button>
-        <div className="shop-filter-options" id="shop-filter-options"><select aria-label="Filter by colour" value={colour} onChange={(event) => setColour(event.target.value)}><option value="all">All colours</option>{colours.map((item) => <option key={item} value={item}>{item.charAt(0).toUpperCase() + item.slice(1)}</option>)}</select><select aria-label="Filter by availability" value={availability} onChange={(event) => setAvailability(event.target.value)}><option value="all">Any stock</option><option value="in_stock">In stock</option><option value="sold_out">Sold out</option></select><select aria-label="Filter by price" value={priceBand} onChange={(event) => setPriceBand(event.target.value)}><option value="all">Any price</option>{bands.map((band) => <option key={band.id} value={band.id}>{band.label}</option>)}</select><select aria-label="Filter by available size" value={sizeFilter} onChange={(event) => setSizeFilter(event.target.value)}><option value="all">Any size</option>{sizes.map((size) => <option key={size} value={size}>Size {size}</option>)}</select><select aria-label="Sort products" value={sort} onChange={(event) => setSort(event.target.value)}><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="name">Name: A to Z</option></select><button type="button" className="shop-view-toggle" aria-pressed={singleColumn} onClick={() => setSingleColumn((value) => !value)}>{singleColumn ? "Two columns" : "One column"}</button></div>
+        <div className="shop-filter-options" id="shop-filter-options"><select aria-label="Filter by colour" value={colour} onChange={(event) => updateShopUrl({ colour: event.target.value === "all" ? "" : event.target.value })}><option value="all">All colours</option>{colours.map((item) => <option key={item} value={item}>{item.charAt(0).toUpperCase() + item.slice(1)}</option>)}</select><select aria-label="Filter by availability" value={availability} onChange={(event) => updateShopUrl({ availability: event.target.value === "all" ? "" : event.target.value })}><option value="all">Any stock</option><option value="in_stock">In stock</option><option value="sold_out">Sold out</option></select><select aria-label="Filter by price" value={priceBand} onChange={(event) => updateShopUrl({ price: event.target.value === "all" ? "" : event.target.value })}><option value="all">Any price</option>{bands.map((band) => <option key={band.id} value={band.id}>{band.label}</option>)}</select><select aria-label="Filter by available size" value={sizeFilter} onChange={(event) => updateShopUrl({ size: event.target.value === "all" ? "" : event.target.value })}><option value="all">Any size</option>{sizes.map((size) => <option key={size} value={size}>Size {size}</option>)}</select><select aria-label="Sort products" value={sort} onChange={(event) => updateShopUrl({ sort: event.target.value === "featured" ? "" : event.target.value })}><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="name">Name: A to Z</option></select><button type="button" className="shop-view-toggle" aria-pressed={singleColumn} onClick={() => updateShopUrl({ view: singleColumn ? "" : "single" })}>{singleColumn ? "Two columns" : "One column"}</button></div>
         <div className="shop-filter-summary"><span role="status" aria-live="polite">{visible.length} piece{visible.length === 1 ? "" : "s"}</span>{hasFilters && <button type="button" onClick={clearFilters}>Clear all</button>}</div>
-        {hasFilters && <div className="shop-filter-chips" aria-label="Selected filters">{query.trim() && <button type="button" onClick={() => setQuery("")}>“{query.trim()}” ×</button>}{category !== "all" && <button type="button" onClick={() => chooseCategory("all")}>{selectedCategory?.name ?? category} ×</button>}{colour !== "all" && <button type="button" onClick={() => setColour("all")}>{colour.charAt(0).toUpperCase() + colour.slice(1)} ×</button>}{sizeFilter !== "all" && <button type="button" onClick={() => setSizeFilter("all")}>Size {sizeFilter} ×</button>}{availability !== "all" && <button type="button" onClick={() => setAvailability("all")}>{availability === "in_stock" ? "In stock" : "Sold out"} ×</button>}{priceBand !== "all" && <button type="button" onClick={() => setPriceBand("all")}>{bands.find((band) => band.id === priceBand)?.label} ×</button>}</div>}
+        {hasFilters && <div className="shop-filter-chips" aria-label="Selected filters">{query.trim() && <button type="button" onClick={() => setQuery("")}>“{query.trim()}” ×</button>}{category !== "all" && <button type="button" onClick={() => chooseCategory("all")}>{selectedCategory?.name ?? category} ×</button>}{colour !== "all" && <button type="button" onClick={() => updateShopUrl({ colour: "" })}>{colour.charAt(0).toUpperCase() + colour.slice(1)} ×</button>}{sizeFilter !== "all" && <button type="button" onClick={() => updateShopUrl({ size: "" })}>Size {sizeFilter} ×</button>}{availability !== "all" && <button type="button" onClick={() => updateShopUrl({ availability: "" })}>{availability === "in_stock" ? "In stock" : "Sold out"} ×</button>}{priceBand !== "all" && <button type="button" onClick={() => updateShopUrl({ price: "" })}>{bands.find((band) => band.id === priceBand)?.label} ×</button>}</div>}
       </div>
       {visible.length ? <section className={`shop-grid${singleColumn ? " shop-grid-single" : ""}`}>{visible.map((product) => {
         const stock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0);
@@ -199,8 +198,8 @@ export default function ShopClient({ products, categories, settings, initialQuer
 
       <button type="button" className={`overlay ${bagOpen ? "show" : ""}`} onClick={closeBag} aria-label="Close bag" tabIndex={bagOpen ? 0 : -1} />
       <aside ref={bagDialogRef} id="shop-bag" className={`side-panel cart-panel shop-cart-panel ${bagOpen ? "open" : ""}`} aria-hidden={!bagOpen} aria-labelledby="shop-bag-title" aria-modal="true" inert={!bagOpen} role="dialog" tabIndex={-1}>
-        <div className="panel-header"><span id="shop-bag-title">Your bag · {bagCount}</span><button className="icon-button" onClick={closeBag} aria-label="Close bag">×</button></div>
-        {!bag.length ? <div className="empty-cart"><BagIcon /><h2>Your bag is waiting</h2><p>Choose a size and add a piece from the Sana edit.</p><button className="button button-dark" onClick={closeBag}>Continue shopping</button></div> : <div className="cart-content"><BagLines lines={lines} changeQuantity={changeQuantity} image={(product) => <img {...photo(product.images[0], "thumb")} alt="" loading="lazy" decoding="async" />} /><div className="cart-summary"><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></div>{checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <span>→</span></a>}<p className="secure-line">Protected checkout · UPI · Cards</p></div>}
+        <div className="panel-header"><span id="shop-bag-title">Your bag · {bagCount}{bag.length > 0 && !bagCount ? " available" : ""}</span><button className="icon-button" onClick={closeBag} aria-label="Close bag">×</button></div>
+        {!bag.length ? <div className="empty-cart"><BagIcon /><h2>Your bag is waiting</h2><p>Choose a size and add a piece from the Sana edit.</p><button className="button button-dark" onClick={closeBag}>Continue shopping</button></div> : <div className="cart-content"><BagLines lines={lines} changeQuantity={changeQuantity} image={(product) => <img {...photo(product.images[0], "thumb")} alt="" loading="lazy" decoding="async" />} /><div className="cart-summary">{bagCount ? <><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></> : <p>Your saved pieces are currently unavailable.</p>}</div>{checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <span>→</span></a>}<p className="secure-line">Protected checkout · UPI · Cards</p></div>}
       </aside>
     </main>
   );
