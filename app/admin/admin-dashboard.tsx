@@ -42,6 +42,7 @@ type OrderItem = {
   totalPaise: number;
   createdAt: string;
   adminNotificationStatus: string;
+  customerNotificationStatus?: string | null;
   courierName: string;
   trackingNumber: string;
   trackingUrl: string;
@@ -294,7 +295,7 @@ export default function AdminDashboard({
   user,
   initialProducts,
   initialCategories,
-  initialImports,
+  initialImports, moreImports, unavailable,
   initialOrders,
   initialCoupons,
   signOutPath,
@@ -307,6 +308,8 @@ export default function AdminDashboard({
   initialProducts: CatalogProduct[];
   initialCategories: ManagedCategory[];
   initialImports: ImportItem[];
+  moreImports: boolean;
+  unavailable: string[];
   initialOrders: OrderItem[];
   initialCoupons: CouponItem[];
   signOutPath: string;
@@ -324,6 +327,7 @@ export default function AdminDashboard({
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryDeliveryEstimate, setNewCategoryDeliveryEstimate] = useState("");
   const [newCategoryShowOnHomepage, setNewCategoryShowOnHomepage] = useState(true);
+  const [hasMoreImports, setHasMoreImports] = useState(moreImports);
   const [imports, setImports] = useState(initialImports);
   const [orders, setOrders] = useState(initialOrders);
   const [coupons, setCoupons] = useState(initialCoupons);
@@ -429,7 +433,7 @@ export default function AdminDashboard({
     let active = true;
     async function refreshOrders() {
       try {
-        const response = await fetch("/api/admin/orders", { cache: "no-store" });
+        const response = await fetch(`/api/admin/orders?limit=${orderLimit}`, { cache: "no-store" });
         if (!response.ok) return;
         const result = await response.json().catch(() => ({})) as { orders?: OrderItem[] };
         if (!active || !result.orders) return;
@@ -437,8 +441,8 @@ export default function AdminDashboard({
           const incoming = new Map(result.orders!.map((order) => [order.id, order]));
           // Only status fields are refreshed: courier and tracking edits live in this same state and must not be overwritten.
           const merged = current.map((order) => {
-            const fresh = tab !== "orders" ? incoming.get(order.id) : undefined;
-            return fresh ? { ...order, status: fresh.status, paymentStatus: fresh.paymentStatus, adminNotificationStatus: fresh.adminNotificationStatus } : order;
+            const fresh = incoming.get(order.id);
+            return fresh ? { ...order, status: fresh.status, paymentStatus: fresh.paymentStatus, adminNotificationStatus: fresh.adminNotificationStatus, customerNotificationStatus: fresh.customerNotificationStatus } : order;
           });
           const known = new Set(current.map((order) => order.id));
           return [...result.orders!.filter((order) => !known.has(order.id)), ...merged].slice(0, orderLimit);
@@ -449,7 +453,7 @@ export default function AdminDashboard({
     }
     const interval = window.setInterval(refreshOrders, 30_000);
     return () => { active = false; window.clearInterval(interval); };
-  }, [tab, orderLimit]);
+  }, [orderLimit]);
 
   // A dropped connection or an HTML error page must never leave "busy" stuck, which would disable every button until a reload.
   function guard<Args extends unknown[]>(action: (...args: Args) => Promise<void>, message = "We could not reach the server. Check your connection and try again.") {
@@ -471,6 +475,7 @@ export default function AdminDashboard({
   }
 
   function selectProduct(id: string) {
+    if (busy) return;
     if (id === selectedId && draft) return;
     if (id !== selectedId && !confirmDiscardChanges()) return;
     const product = products.find((item) => item.id === id) ?? null;
@@ -481,6 +486,7 @@ export default function AdminDashboard({
   }
 
   function openProduct(id: string) {
+    if (busy) return false;
     const product = products.find((item) => item.id === id) ?? null;
     if (!product || !confirmDiscardChanges()) return false;
     setSelectedId(id);
@@ -550,7 +556,9 @@ export default function AdminDashboard({
   }
 
   async function uploadImages(files: FileList | File[]) {
-    if (!draft) return;
+    if (!draft || busy) return;
+    const targetId = draft.id;
+    const failures: string[] = [];
     const selectedFiles = Array.from(files).slice(0, Math.max(0, 12 - draft.images.length));
     if (!selectedFiles.length) {
       setNotice(draft.images.length >= 12 ? "A product can have up to 12 photos." : "Choose one or more photos.");
@@ -559,9 +567,9 @@ export default function AdminDashboard({
     setBusy(true);
     setNotice("");
     const uploaded: string[] = [];
-    for (const file of selectedFiles) {
+    for (const [index, file] of selectedFiles.entries()) {
       try {
-        setNotice(`Preparing photo ${uploaded.length + 1} of ${selectedFiles.length}…`);
+        setNotice(`Preparing photo ${index + 1} of ${selectedFiles.length}…`);
         const prepared = await prepareProductImage(file);
         const form = new FormData();
         form.set("image", prepared);
@@ -573,25 +581,20 @@ export default function AdminDashboard({
           // The hosting layer can reject an oversized request before the route returns JSON.
         }
         if (!response.ok || !result.url) {
-          setNotice(result.error || (response.status === 413 ? `${file.name} is too large to upload.` : `Could not upload ${file.name}`));
-          break;
+          failures.push(`${file.name} (${result.error || (response.status === 413 ? "too large" : "upload failed")})`);
+          continue;
         }
         uploaded.push(result.url);
-      } catch (error) {
-        setNotice(error instanceof Error ? error.message : `Could not upload ${file.name}`);
-        break;
+      } catch {
+        failures.push(file.name);
       }
     }
     if (uploaded.length) {
-      setDraft((current) => current ? { ...current, images: [...current.images, ...uploaded].slice(0, 12) } : current);
-      setProductErrors((current) => {
-        if (!current.images) return current;
-        const next = { ...current };
-        delete next.images;
-        return next;
-      });
-      setNotice(`${uploaded.length} photo${uploaded.length === 1 ? "" : "s"} added. Save the product to publish the gallery.`);
+      setDraft(current => current?.id === targetId ? { ...current, images: [...current.images, ...uploaded].slice(0, 12) } : current);
+      setProductErrors(current => { const next = { ...current }; delete next.images; return next; });
     }
+    const summary = uploaded.length ? `${uploaded.length} added. Save this draft to publish.` : "";
+    setNotice([summary, failures.length ? `Please retry these photos: ${failures.join(", ")}` : ""].filter(Boolean).join(" "));
     setBusy(false);
   }
 
@@ -616,12 +619,31 @@ export default function AdminDashboard({
     setDraft({ ...draft, images: draft.images.filter((_, imageIndex) => imageIndex !== index) });
   }
 
+  async function showNewProduct(id?: string) {
+    if (!id) throw new Error("Missing product reference");
+    const response = await fetch("/api/admin/products", { cache: "no-store" });
+    const result = await response.json() as { products?: CatalogProduct[] };
+    const created = result.products?.find(product => product.id === id);
+    if (!response.ok || !created || !result.products) {
+      setNotice("Draft saved. Refresh to open it.");
+      return;
+    }
+    setProducts(result.products);
+    setSelectedId(id);
+    setConversionStock(0);
+    setDraft(structuredClone(created));
+    setProductErrors({});
+    setTab("products");
+    setNotice("Draft created. Add details and save when ready.");
+  }
+
   const addProduct = guard(async () => {
     if (!confirmDiscardChanges()) return;
     setBusy(true);
     const response = await fetch("/api/admin/products", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Untitled product" }) });
-    if (response.ok) window.location.reload();
-    else { setNotice("Could not create a new draft"); setBusy(false); }
+    if (response.ok) await showNewProduct((await response.json()).productId);
+    else setNotice("Could not create a new draft");
+    setBusy(false);
   });
 
   function selectCoupon(id: string) {
@@ -882,22 +904,36 @@ export default function AdminDashboard({
     if (!response.ok) setNotice(result.error || "Instagram sync failed");
     else {
       const importsResponse = await fetch("/api/admin/imports");
-      const data = (await importsResponse.json()) as { imports?: ImportItem[] };
+      const data = (await importsResponse.json()) as { imports?: ImportItem[]; more?: boolean };
+      setHasMoreImports(Boolean(data.more));
       setImports(data.imports ?? []);
       setNotice(`${result.imported ?? 0} new post${result.imported === 1 ? "" : "s"} added to the review queue.`);
     }
     setBusy(false);
   });
 
+  const loadOlderImports = guard(async () => {
+    setBusy(true);
+    const before = imports.at(-1)?.id;
+    const response = await fetch(`/api/admin/imports?before=${before}`, { cache: "no-store" });
+    if (!response.ok) throw new Error("Queue unavailable");
+    const result = await response.json() as { imports: ImportItem[]; more: boolean };
+    setImports(current => [...current, ...result.imports]);
+    setHasMoreImports(result.more);
+    setBusy(false);
+  });
+
   const reviewImport = guard(async (id: number, action: "create_draft" | "ignore") => {
+    if (action === "create_draft" && !confirmDiscardChanges()) return;
     setBusy(true);
     setNotice("");
     const response = await fetch("/api/admin/imports", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action }) });
-    const result = (await response.json()) as { error?: string };
+    const result = (await response.json()) as { error?: string; productId?: string };
     if (!response.ok) setNotice(result.error || "Could not review this post");
     else {
       setImports((current) => current.map((item) => item.id === id ? { ...item, status: action === "ignore" ? "ignored" : "imported" } : item));
-      setNotice(action === "ignore" ? "Post ignored." : "Draft created. Open Products to add price, sizes and stock.");
+      if (action === "ignore") setNotice("Post ignored.");
+      else await showNewProduct(result.productId);
     }
     setBusy(false);
   });
@@ -1016,7 +1052,7 @@ export default function AdminDashboard({
     const response = await fetch("/api/admin/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action: "resend_notification" }) });
     const result = (await response.json()) as { error?: string };
     if (response.ok) {
-      setOrders((current) => current.map((order) => order.id === id ? { ...order, adminNotificationStatus: "sent" } : order));
+      setOrders((current) => current.map((order) => order.id === id ? { ...order, adminNotificationStatus: "sent", customerNotificationStatus: "sent" } : order));
       setNotice("Order email alert sent.");
     } else setNotice(result.error || "Could not send the order alert");
     setBusy(false);
@@ -1172,15 +1208,19 @@ export default function AdminDashboard({
 
       <section className="admin-main">
         <header className="admin-topbar"><div><p className="kicker">Sana’s private workspace</p><h1>{nav.find((item) => item.id === tab)?.label}</h1>{hasUnsavedChanges && <span className="admin-unsaved">Unsaved changes</span>}</div><div><AdminNotificationsPanel count={notificationCount} open={notificationsOpen} onOpenChange={setNotificationsOpen} paidOrders={paidOrderAlerts.map((order) => ({ id: order.id, orderNumber: order.orderNumber, customerName: order.customerName, amountLabel: rupees(order.totalPaise / 100) }))} lowStock={lowStockProducts.map(({ product, stock }) => ({ id: product.id, name: product.name, stock }))} onViewPaidOrders={viewPaidOrders} onViewProduct={openProduct} /><button type="button" className="admin-mobile-menu" aria-expanded={adminMenuOpen} aria-controls="admin-mobile-menu" onClick={() => setAdminMenuOpen(true)}><span aria-hidden="true">☰</span> Menu</button><Link className="admin-view-store" href="/" target="_blank">View store ↗</Link>{tab === "products" && <button className="button button-dark" onClick={addProduct} disabled={busy}>+ New product</button>}{tab === "coupons" && <button className="button button-dark" onClick={addCoupon} disabled={busy}>+ New coupon</button>}</div></header>
+        {unavailable.length > 0 && <div role="alert" className="admin-notice error">
+          Temporarily unavailable — {unavailable.join(", ")}. Some counts are incomplete.
+          <button type="button" onClick={() => { if (confirmDiscardChanges()) window.location.reload(); }}>Retry</button>
+        </div>}
         {notice && <div className={`admin-notice${Object.keys(productErrors).length ? " error" : ""}`} role={Object.keys(productErrors).length ? "alert" : "status"}>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
         {tab === "overview" && <div className="admin-overview">
-          <div className="metric-grid"><article><span>Products</span><strong>{products.length}</strong><small>{products.filter((item) => item.status === "active").length} live</small></article><article><span>Units in stock</span><strong>{totalStock}</strong><small>Across every size</small></article><article><span>Shipping setup</span><strong>{productsMissingShippingWeight}</strong><small>{productsMissingShippingWeight ? "live product(s) need packed weight" : "Every live product is weighted"}</small></article><article><span>Captured revenue</span><strong>{rupees(revenue)}</strong><small>{paidOrders.length} loaded paid orders</small></article></div>
+          <div className="metric-grid"><article><span>Products</span><strong>{products.length}</strong><small>{products.filter((item) => item.status === "active").length} live</small></article><article><span>Units in stock</span><strong>{totalStock}</strong><small>Across every size</small></article><article><span>Shipping setup</span><strong>{productsMissingShippingWeight}</strong><small>{productsMissingShippingWeight ? "live product(s) need packed weight" : "Every live product is weighted"}</small></article><article><span>Captured revenue</span><strong>{unavailable.includes("Orders") ? "Unavailable" : rupees(revenue)}</strong><small>{unavailable.includes("Orders") ? "Retry to see orders" : `${paidOrders.length} loaded paid orders`}</small></article></div>
           <div className="admin-two-col"><article className="admin-card"><div className="admin-card-heading"><div><p className="kicker">Inventory</p><h2>What needs attention</h2></div><button onClick={() => changeTab("products")}>Manage →</button></div>{products.map((product) => { const stock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0); return <button type="button" className="attention-row" key={product.id} onClick={() => openProduct(product.id)}><img src={product.images[0]} alt="" loading="lazy" decoding="async" /><div><strong>{product.name}</strong><span>{product.status} · {stock} units</span></div><span className={stock < LOW_STOCK_THRESHOLD ? "low" : "good"}>{stock < LOW_STOCK_THRESHOLD ? "Low stock" : "Healthy"}</span></button>; })}</article>
           <article className="admin-card"><div className="admin-card-heading"><div><p className="kicker">Workflow</p><h2>Instagram → Store</h2></div></div><div className="workflow-steps"><div className="done"><span>1</span><div><strong>Post on Instagram</strong><small>Keep creating as usual</small></div></div><div><span>2</span><div><strong>Sync to review queue</strong><small>Photos and captions arrive as pending</small></div></div><div><span>3</span><div><strong>Add selling details</strong><small>Set price, sizes and stock, then publish</small></div></div></div><button className="button button-outline" onClick={() => changeTab("instagram")}>Open Instagram queue</button></article></div>
         </div>}
 
-        {tab === "activity" && <div className="activity-admin">
+        {tab === "activity" && !unavailable.includes("Activity") && <div className="activity-admin">
           <section className="activity-heading">
             <div>
               <p className="kicker">Activity log</p>
@@ -1328,9 +1368,9 @@ export default function AdminDashboard({
           </section>
         </div>}
 
-        {tab === "instagram" && <div className="instagram-admin"><div className="integration-banner"><div className="instagram-icon">◎</div><div><p className="kicker">Instagram import</p><h2>Turn posts into polished product drafts.</h2><p>Sync the latest posts, review each one, then add price, sizes and inventory before anything appears publicly.</p></div><button className="button button-dark" onClick={syncInstagram} disabled={busy}>{busy ? "Syncing…" : "Sync latest posts"}</button></div>{pendingImports.length === 0 ? <div className="admin-empty"><span>◎</span><h2>Your review queue is clear</h2><p>Connect the Instagram token in Integrations, then sync. New posts stay private until you approve them.</p><button className="text-link" onClick={() => changeTab("settings")}>Check integration setup →</button></div> : <div className="import-grid">{pendingImports.map((item) => <article key={item.id}><div className="import-image"><img src={item.imageUrl} alt="Instagram import preview" loading="lazy" decoding="async" /><span>Pending review</span></div><div className="import-copy"><small>{shortDate(item.publishedAt)}</small><p>{item.caption || "No caption"}</p><div><button className="button button-dark" onClick={() => reviewImport(item.id, "create_draft")} disabled={busy}>Create product draft</button><button className="text-link" onClick={() => reviewImport(item.id, "ignore")} disabled={busy}>Ignore</button></div></div></article>)}</div>}</div>}
+        {tab === "instagram" && !unavailable.includes("Instagram") && <div className="instagram-admin"><div className="integration-banner"><div className="instagram-icon">◎</div><div><p className="kicker">Instagram import</p><h2>Turn posts into polished product drafts.</h2><p>Sync the latest posts, review each one, then add price, sizes and inventory before anything appears publicly.</p></div><button className="button button-dark" onClick={syncInstagram} disabled={busy}>{busy ? "Syncing…" : "Sync latest posts"}</button></div>{hasMoreImports && <button type="button" className="text-link" disabled={busy} onClick={loadOlderImports}>Load older pending posts</button>}{!pendingImports.length && !hasMoreImports ? <div className="admin-empty"><span>◎</span><h2>Your review queue is clear</h2><p>Connect the Instagram token in Integrations, then sync. New posts stay private until you approve them.</p><button className="text-link" onClick={() => changeTab("settings")}>Check integration setup →</button></div> : <div className="import-grid">{pendingImports.map((item) => <article key={item.id}><div className="import-image"><img src={item.imageUrl} alt="Instagram import preview" loading="lazy" decoding="async" /><span>Pending review</span></div><div className="import-copy"><small>{shortDate(item.publishedAt)}</small><p>{item.caption || "No caption"}</p><div><button className="button button-dark" onClick={() => reviewImport(item.id, "create_draft")} disabled={busy}>Create product draft</button><button className="text-link" onClick={() => reviewImport(item.id, "ignore")} disabled={busy}>Ignore</button></div></div></article>)}</div>}</div>}
 
-        {tab === "orders" && <div className="orders-admin">
+        {tab === "orders" && !unavailable.includes("Orders") && <div className="orders-admin">
           <section className="orders-workspace-intro">
             <div><p className="kicker">Fulfilment workspace</p><h2>Prepare paid orders without the clutter.</h2><p>Only payments confirmed as captured can enter packing or shipping. Payment attempts and refunds stay separate in Payment review.</p></div>
             <label className="orders-search"><span>Find an order</span><input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Order number, customer, phone, PIN or item" /></label>
@@ -1371,7 +1411,7 @@ export default function AdminDashboard({
                     <section className="order-items-summary"><p className="kicker">Pack these items</p>{order.items.length ? order.items.map((item, index) => <div key={`${item.productName}-${item.size}-${index}`}><strong>{item.quantity} × {item.productName}</strong><span>Size {item.size}</span></div>) : <p>Line items are unavailable. Do not dispatch before checking the customer order record.</p>}</section>
                     <section className="order-fulfilment-actions"><p className="kicker">Fulfilment</p><h4>{order.status === "paid" ? "Ready to pack" : order.status === "processing" ? "Packing in progress" : order.status === "shipped" ? "On its way" : "Delivered"}</h4>{order.status !== "delivered" && <><label><span>Courier <small>optional for now</small></span><input value={order.courierName} onChange={(event) => updateOrderDraft(order.id, { courierName: event.target.value })} placeholder="Delhivery, Blue Dart…" /></label><label><span>Tracking number / AWB <small>can be added later</small></span><input value={order.trackingNumber} onChange={(event) => updateOrderDraft(order.id, { trackingNumber: event.target.value })} placeholder="Shipment reference" /></label><label><span>Tracking link <small>optional</small></span><input type="url" value={order.trackingUrl} onChange={(event) => updateOrderDraft(order.id, { trackingUrl: event.target.value })} placeholder="https://…" /></label><p className="order-tracking-hint">You can mark the order shipped now and add tracking details when the courier confirms the shipment.</p><div className="order-action-buttons"><button className="button button-outline" aria-label={`Save tracking: ${order.orderNumber}`} onClick={() => saveOrder(order, order.status, "Tracking details saved.")} disabled={busy}>Save tracking</button>{order.status === "paid" && <button className="button button-outline" aria-label={`Start packing: ${order.orderNumber}`} onClick={() => saveOrder(order, "processing", "Order moved to packing.")} disabled={busy}>Start packing</button>}{nextAction && <button className="button button-dark" aria-label={`${nextAction}: ${order.orderNumber}`} onClick={() => advanceOrder(order)} disabled={busy}>{nextAction}</button>}</div></>}{order.status === "delivered" && <p className="order-complete-note">This order is complete. Tracking details remain in the customer view.</p>}</section>
                   </div>
-                  <footer className="fulfilment-order-footer"><span>Payment confirmed</span><span className={`status-pill ${order.adminNotificationStatus}`}>Email {order.adminNotificationStatus.replace("_", " ")}</span>{order.adminNotificationStatus !== "sent" && <button type="button" className="text-link" aria-label={`Retry order email: ${order.orderNumber}`} onClick={() => resendOrderAlert(order.id)} disabled={busy}>Retry order email</button>}{(order.status === "paid" || order.status === "processing") && <button type="button" className="text-link refund-action" aria-label={`Cancel & refund order: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Cancel & refund order</button>}<a href={`/track-order?order=${encodeURIComponent(order.orderNumber)}`} target="_blank" rel="noreferrer">Customer view ↗</a><details><summary>More controls</summary><label className="feature-toggle"><input type="checkbox" checked={order.legalHold} onChange={(event) => changeLegalHold(order, event.target.checked)} disabled={busy} /><span>Legal hold</span></label></details></footer>
+                  <footer className="fulfilment-order-footer"><span>Payment confirmed</span><span className={`status-pill ${order.adminNotificationStatus}`}>Store email {order.adminNotificationStatus.replace("_", " ")}</span>{order.customerNotificationStatus && <span>Receipt {order.customerNotificationStatus.replace("_", " ")}</span>}{(order.adminNotificationStatus !== "sent" || (order.customerNotificationStatus && order.customerNotificationStatus !== "sent")) && <button type="button" className="text-link" aria-label={`Retry order email: ${order.orderNumber}`} onClick={() => resendOrderAlert(order.id)} disabled={busy}>Retry order email</button>}{(order.status === "paid" || order.status === "processing") && <button type="button" className="text-link refund-action" aria-label={`Cancel & refund order: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Cancel & refund order</button>}<a href={`/track-order?order=${encodeURIComponent(order.orderNumber)}`} target="_blank" rel="noreferrer">Customer view ↗</a><details><summary>More controls</summary><label className="feature-toggle"><input type="checkbox" checked={order.legalHold} onChange={(event) => changeLegalHold(order, event.target.checked)} disabled={busy} /><span>Legal hold</span></label></details></footer>
                 </> : <section className="order-payment-review"><p className="kicker">Not a shipping order</p><h4>{order.status === "refund_pending" ? "Refund in progress" : order.paymentStatus === "refunded" ? "Refunded" : "Payment has not been captured"}</h4><p>{order.status === "refund_pending" ? "Do not pack or dispatch this order. It remains here only until Razorpay confirms the full refund." : order.paymentStatus === "refunded" ? "This payment was refunded and cannot enter fulfilment." : "This payment attempt cannot enter packing or shipping. Canceled attempts have their delivery data cleared automatically."}</p><div>{order.razorpayOrderId && !["captured", "refunded"].includes(order.paymentStatus) && <button type="button" className="button button-outline" aria-label={`Check Razorpay again: ${order.orderNumber}`} onClick={() => reconcileOrder(order.id)} disabled={busy}>Check Razorpay again</button>}{order.paymentStatus === "captured" && <button type="button" className="button button-outline" aria-label={`Retry full refund: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Retry full refund</button>}<details><summary>Payment reference</summary><p>Payment: {order.paymentStatus.replace("_", " ")} · Fulfilment: {order.status.replace("_", " ")}</p></details></div></section>}
               </article>;
             })}
@@ -1379,7 +1419,7 @@ export default function AdminDashboard({
           {visibleOrders.length > 0 && <div className="order-list-footer"><p>Showing {shownOrders.length} of {visibleOrders.length} orders</p>{shownOrders.length < visibleOrders.length && <button type="button" className="button button-outline" onClick={() => setOrderPage({ key: orderViewKey, shown: shownOrderCount + ADMIN_ORDER_PAGE_SIZE })}>Show more</button>}</div>}
         </div>}
 
-        {tab === "coupons" && <div className="coupon-admin-layout">
+        {tab === "coupons" && !unavailable.includes("Coupons") && <div className="coupon-admin-layout">
           <div className="coupon-list">
             <div className="coupon-list-heading"><span>Discount codes</span><small>{coupons.length}</small></div>
             {coupons.length === 0 ? <div className="coupon-list-empty"><strong>No coupons yet</strong><span>Create a code to offer a discount at checkout.</span></div> : coupons.map((coupon) => {

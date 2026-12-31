@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, desc, eq, lt } from "drizzle-orm";
 import { getDb } from "../../../../db";
 import { instagramImports, productImages, products, productVariants } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
@@ -12,9 +12,14 @@ export async function GET(request: Request) {
   const rejected = await rejectUnlessAdmin(request);
   if (rejected) return rejected;
   const db = getDb();
-  const imports = await db.select().from(instagramImports).orderBy(asc(instagramImports.createdAt));
+  const before = Number(new URL(request.url).searchParams.get("before"));
+  const imports = await db.select().from(instagramImports).where(and(
+    eq(instagramImports.status, "pending"),
+    Number.isSafeInteger(before) && before > 0 ? lt(instagramImports.id, before) : undefined,
+  )).orderBy(desc(instagramImports.id)).limit(101);
   return Response.json({
-    imports: imports.map((item) => ({ ...item, imageUrl: item.imageKey ? uploadUrl(item.imageKey) : item.sourceUrl })),
+    more: imports.length > 100,
+    imports: imports.slice(0, 100).map((item) => ({ ...item, imageUrl: item.imageKey ? uploadUrl(item.imageKey) : item.sourceUrl })),
   });
 }
 

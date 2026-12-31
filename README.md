@@ -119,3 +119,8 @@ development database can opt into the starter set once with
 Test on a separate database with sample orders and separate payment keys
 before deploying. The build runs migrations. Back up the intended database
 and permanent uploads before changing the production release.
+
+Phase 5 adds the nullable customer_notification_status column through
+0015_customer_notification.sql. Existing receipts remain unknown. The
+admin retry button skips any recipient already recorded as sent. Check
+the sender and customer separately in a staging inbox before rollout.

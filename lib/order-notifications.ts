@@ -22,14 +22,9 @@ function rupees(paise: number) {
 export async function sendPaidOrderNotifications(orderId: string, force = false) {
   const db = getDb();
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-  if (!order || order.paymentStatus !== "captured" || !["paid", "processing", "shipped", "delivered"].includes(order.status) || (!force && order.adminNotificationStatus === "sent")) return false;
+  if (!order || order.paymentStatus !== "captured" || !["paid", "processing", "shipped", "delivered"].includes(order.status)) return false;
 
   const config = notificationConfiguration();
-  if (!config.adminEmail || !config.fromEmail) {
-    await db.update(orders).set({ adminNotificationStatus: "not_configured", updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(orders.id, orderId));
-    return false;
-  }
-
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
   const itemRows = items.map((item) => `<tr><td style="padding:8px 0">${escapeHtml(item.productName)} · ${escapeHtml(item.size)} × ${item.quantity}</td><td style="padding:8px 0;text-align:right">${escapeHtml(rupees(item.totalPaise))}</td></tr>`).join("");
   const address = [order.addressLine1, order.addressLine2, order.city, order.state, order.postalCode, countryName(order.countryCode)].filter(Boolean).map(escapeHtml).join(", ");
@@ -39,17 +34,28 @@ export async function sendPaidOrderNotifications(orderId: string, force = false)
   const trackingUrl = `${siteUrl}/track-order?order=${encodeURIComponent(order.orderNumber)}`;
   const customerHtml = `<div style="font-family:Arial,sans-serif;color:#223133;max-width:640px"><h1 style="font-family:Georgia,serif;font-weight:400">Your Classy Apparels order is confirmed</h1><p>Hi ${escapeHtml(order.customerName)},</p><p>We received your payment for order <strong>${escapeHtml(order.orderNumber)}</strong>.</p><p><a href="${trackingUrl}" style="display:inline-block;padding:12px 18px;background:#223133;color:#fff;text-decoration:none">Track your order</a></p><table style="width:100%;border-collapse:collapse;border-top:1px solid #d8dddd;border-bottom:1px solid #d8dddd">${itemRows}</table><p style="font-size:20px"><strong>Total: ${escapeHtml(rupees(order.totalPaise))}</strong></p><p>Delivery address: ${address}</p><p>Need help? Reply to this email or message us on WhatsApp.</p></div>`;
 
-  try {
-    await sendMail({ to: config.adminEmail, subject: `Paid order ${order.orderNumber} · ${rupees(order.totalPaise)}`, html: adminHtml, replyTo: order.email });
-    await db.update(orders).set({ adminNotificationStatus: "sent", adminNotifiedAt: sql`CURRENT_TIMESTAMP`, updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(orders.id, orderId));
-    try {
-      await sendMail({ to: order.email, subject: `Order ${order.orderNumber} confirmed`, html: customerHtml, replyTo: config.adminEmail });
-    } catch {
-      // Admin delivery is the authoritative notification. Customer email is best-effort.
+  // A retry must never re-send the other recipient's successful mail.
+  // Older orders have no customer status. Do not replay historical receipts.
+  async function notify(recipient: "admin" | "customer") {
+    if (!order) return false;
+    const admin = recipient === "admin";
+    const previous = admin ? order.adminNotificationStatus : order.customerNotificationStatus;
+    if (previous === "sent" || (!admin && force && !previous && order.adminNotificationStatus === "sent")) return true;
+    const to = admin ? config.adminEmail : order.email;
+    let status: "not_configured" | "sent" | "failed" = "not_configured";
+    if (to && config.fromEmail) {
+      try {
+        await sendMail(admin
+          ? { to, subject: `Paid order ${order.orderNumber} · ${rupees(order.totalPaise)}`, html: adminHtml, replyTo: order.email }
+          : { to, subject: `Order ${order.orderNumber} confirmed`, html: customerHtml });
+        status = "sent";
+      } catch { status = "failed"; }
     }
-    return true;
-  } catch {
-    await db.update(orders).set({ adminNotificationStatus: "failed", updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(orders.id, orderId));
-    return false;
+    await db.update(orders).set(admin
+      ? { adminNotificationStatus: status, adminNotifiedAt: status === "sent" ? sql`CURRENT_TIMESTAMP` : undefined }
+      : { customerNotificationStatus: status }).where(eq(orders.id, orderId));
+    return status === "sent";
   }
+  const delivered = await Promise.allSettled([notify("admin"), notify("customer")]);
+  return delivered.every(result => result.status === "fulfilled" && result.value);
 }

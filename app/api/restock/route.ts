@@ -34,12 +34,9 @@ export async function POST(request: Request) {
   if (!variant) return Response.json({ error: "That product size is no longer available." }, { status: 404 });
 
   try {
-    await db.insert(restockSubscriptions).values({ id: crypto.randomUUID(), email, productId, variantId });
-  } catch (error) {
-    const databaseError = error as { code?: string; cause?: { code?: string } };
-    if ((databaseError.code ?? databaseError.cause?.code) !== "ER_DUP_ENTRY") {
-      return Response.json({ error: "We could not save this request. Please try again." }, { status: 503 });
-    }
+    await db.insert(restockSubscriptions).values({ id: crypto.randomUUID(), email, productId, variantId }).onDuplicateKeyUpdate({ set: { notifiedAt: null } });
+  } catch {
+    return Response.json({ error: "We could not save this request. Please try again." }, { status: 503 });
   }
   return Response.json({ ok: true });
 }

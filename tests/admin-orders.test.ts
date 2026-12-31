@@ -18,7 +18,7 @@ function order(overrides: Partial<AdminOrder> = {}): AdminOrder {
     couponCode: null, discountPaise: 0, razorpayOrderId: null, razorpayPaymentId: null,
     razorpaySignature: null, refundId: null, refundReason: null, restockRequested: false,
     stockRestoredAt: null, legalHold: false, courierName: "", trackingNumber: "", trackingUrl: "",
-    shippedAt: null, deliveredAt: null, adminNotificationStatus: "sent", adminNotifiedAt: null,
+    shippedAt: null, deliveredAt: null, adminNotificationStatus: "sent", customerNotificationStatus: null, adminNotifiedAt: null,
     expiresAt: null, createdAt: "2026-01-01 10:00:00", updatedAt: "2026-01-01 10:00:00",
     items: [{ productName: "Blue dress", size: "M", quantity: 1, unitPricePaise: 100000, totalPaise: 100000 }],
     ...overrides,

@@ -443,7 +443,7 @@ export default function CheckoutClient({
         <div className="success-mark">✓</div>
         <p className="kicker">Order {success.orderNumber}</p>
         <h1>{success.refundPending ? "Your refund is being arranged." : success.captured ? "Your order is confirmed." : "Your payment is being confirmed."}</h1>
-        <p>{success.message || (success.captured ? "Thank you. Sana has been notified. You can follow preparation and delivery using your order number and checkout email." : "We have your payment response and will confirm it shortly. Please do not pay again.")}</p>
+        <p>{success.message || (success.captured ? "Thank you. Your payment is confirmed. You can follow preparation and delivery using your order number and checkout email." : "We have your payment response and will confirm it shortly. Please do not pay again.")}</p>
         <div className="checkout-success-actions"><Link className="button button-dark" href="/account">View my orders</Link><Link className="text-link" href={`/track-order?order=${encodeURIComponent(success.orderNumber)}`}>Track as guest</Link><Link className="text-link" href="/shop">Continue shopping</Link></div>
       </main>
     );
