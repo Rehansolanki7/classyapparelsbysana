@@ -10,12 +10,13 @@ import ShopHeader from "../../components/shop-header";
 import { whatsappHref } from "../../../lib/whatsapp";
 import { addBagQuantity, type BagItem, readStoredBag, writeStoredBag } from "../../../lib/bag-storage";
 import { describeSections } from "../../../lib/product-description";
+import { safeShopReturnTo } from "../../../lib/mobile-shop";
 
 function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
 }
 
-export default function ProductDetail({ product }: { product: CatalogProduct }) {
+export default function ProductDetail({ product, returnTo }: { product: CatalogProduct; returnTo?: string }) {
   const router = useRouter();
   const [image, setImage] = useState(0);
   const [size, setSize] = useState("");
@@ -35,6 +36,7 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
   const effectiveSize = product.hasSizes ? size : defaultVariant?.size ?? "";
   const selectedStock = product.variants.find((variant) => variant.size === effectiveSize)?.stock ?? 0;
   const images = product.images.length ? product.images : ["/products/sea-mist-01.webp"];
+  const sizingUnclear = product.hasSizes && /free[ -]*size|one size fits/i.test(`${product.description} ${product.eyebrow}`);
   const canBuy = Boolean(effectiveSize) && selectedStock > 0;
   const maxQuantity = Math.max(1, Math.min(5, selectedStock));
   const fabric = product.fabric.trim().toLowerCase() === "confirm in admin" ? "" : product.fabric;
@@ -109,7 +111,7 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
   }
   return (
     <main className="product-page">
-      <ShopHeader bagCount={bagCount} back={{ href: "/shop", label: "← Shop" }} helpHref={whatsappHref(`Hi Sana, I have a question about the ${product.name}.`)} />
+      <ShopHeader bagCount={bagCount} back={{ href: safeShopReturnTo(returnTo), label: "← Shop" }} helpHref={whatsappHref(`Hi Sana, I have a question about the ${product.name}.`)} />
       <div className="product-page-grid">
         <section className="product-page-gallery"><div className="product-page-main"><img src={images[image] ?? images[0]} alt={`${product.name}, view ${image + 1}`} fetchPriority="high" decoding="async" /></div><div className="product-page-thumbs">{images.map((url, index) => <button key={url} className={image === index ? "active" : ""} onClick={() => setImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><img src={url} alt="" loading="lazy" decoding="async" /></button>)}</div></section>
         <section className="product-page-copy">
@@ -120,6 +122,7 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
           <p className="shipping-note">Shipping is calculated from your delivery address and added at checkout before payment.</p>
           {product.deliveryEstimate.trim() && <p className="shipping-note">Estimated delivery: {product.deliveryEstimate}</p>}
           <div className="product-description">{describeSections(product.description).map((section, index) => <p key={index}>{section.label && <strong>{section.label}: </strong>}{section.text}</p>)}</div>
+          {sizingUnclear && <aside className="sizing-clarification" id="sizing-clarification" role="note"><strong>Please confirm this fit with Sana</strong><p>This piece is described as free size. Check measurements and dispatch timing with Sana before choosing a size.</p><a href={whatsappHref(`Hi Sana, could you confirm the fit and pre-order timing for ${product.name}? The description and size choices seem different.`)} target="_blank" rel="noreferrer">Ask Sana on WhatsApp</a></aside>}
           <dl><div><dt>Colour</dt><dd>{product.color || "As shown"}</dd></div><div><dt>Fabric</dt><dd>{fabric || "Ask Sana before ordering"}</dd></div><div><dt>Includes</dt><dd>{product.includes}</dd></div></dl>
           {product.hasSizes ? <>
             <div className="product-choice-heading"><strong>Choose size</strong><button type="button" onClick={() => setShowGuide(!showGuide)} aria-expanded={showGuide} aria-controls="product-size-guide">Size guide</button></div>
@@ -137,7 +140,7 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
           </> : <div className="no-size-choice"><strong>No size needed</strong><span>Free-size / unstitched piece</span></div>}
           {effectiveSize && selectedStock <= 0 && <form className="restock-form" onSubmit={subscribeRestock}><label><span>{product.hasSizes ? "Size sold out" : "Currently sold out"} — email me when it returns</span><input type="email" value={restockEmail} onChange={(event) => setRestockEmail(event.target.value)} placeholder="you@example.com" required disabled={restockBusy} /></label><button type="submit" disabled={restockBusy}>{restockBusy ? "Saving…" : "Notify me"}</button>{restockNotice && <small role="status">{restockNotice}</small>}</form>}
           {canBuy && <div className="product-quantity"><span id="product-quantity-label">Quantity</span><div className="quantity-control" role="group" aria-labelledby="product-quantity-label"><button type="button" onClick={() => setQuantity((current) => Math.max(1, current - 1))} disabled={quantity <= 1} aria-label="Decrease quantity">−</button><span aria-live="polite">{quantity}</span><button type="button" onClick={() => setQuantity((current) => Math.min(maxQuantity, current + 1))} disabled={quantity >= maxQuantity} aria-label="Increase quantity">+</button></div></div>}
-          {canBuy ? <div className="product-actions"><Link className="button button-dark product-buy" href={`/checkout?product=${encodeURIComponent(product.id)}&size=${encodeURIComponent(effectiveSize)}&qty=${quantity}`}>Buy securely · {money(product.price * quantity)}</Link><button type="button" className="button product-add-bag" onClick={addToBag}>Add to bag</button>{bagNotice && <p className="product-bag-notice" role="status">{bagNotice} <Link href="/shop?bag=open">View bag</Link></p>}</div> : <button type="button" className="button button-dark product-buy product-buy-unavailable" aria-disabled="true" aria-describedby={product.hasSizes && !size ? "size-selection-help" : undefined} onClick={focusSizeChoice}>{product.hasSizes ? (size ? "This size is sold out" : "Choose a size to buy securely") : "This piece is sold out"}</button>}
+          {canBuy ? <div className="product-actions"><Link className="button button-dark product-buy" href={`/checkout?product=${encodeURIComponent(product.id)}&size=${encodeURIComponent(effectiveSize)}&qty=${quantity}`}>Buy securely · {money(product.price * quantity)}</Link><button type="button" className="button product-add-bag" onClick={addToBag}>Add to bag</button>{bagNotice && <p className="product-bag-notice" role="status">{bagNotice} <Link href="/shop?bag=open">View bag</Link></p>}</div> : <button type="button" className="button button-dark product-buy product-buy-unavailable" aria-disabled="true" aria-describedby={sizingUnclear ? "sizing-clarification" : product.hasSizes && !size ? "size-selection-help" : undefined} onClick={focusSizeChoice}>{product.hasSizes ? (size ? "This size is sold out" : "Choose a size to buy securely") : "This piece is sold out"}</button>}
           {product.hasSizes && !size && <p className="stock-note" id="size-selection-help">Choose your preferred size before checkout.</p>}
           <button type="button" className={`wishlist-button ${saved ? "is-active" : ""}`} onClick={toggleWishlist} disabled={wishlistBusy}>{wishlistBusy ? "Saving…" : saved ? "Saved to wishlist" : "Save to wishlist"}</button>
           {wishlistNotice && <p className="field-notice" role="alert">{wishlistNotice}</p>}

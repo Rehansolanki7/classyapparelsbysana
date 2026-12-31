@@ -17,6 +17,7 @@ export default function WhatsAppFloat({ message }: { message?: string } = {}) {
   const pathname = usePathname();
   const [corner, setCorner] = useState<Corner>("bottom-right");
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
+  const [obstructed, setObstructed] = useState(false);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const justDragged = useRef(false);
@@ -31,6 +32,41 @@ export default function WhatsAppFloat({ message }: { message?: string } = {}) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    const checkOverlap = () => {
+      const bubble = linkRef.current;
+      if (!bubble) return;
+      // Check the controls under the bubble, keeping scroll work independent of catalogue size.
+      const { left, right, top, bottom } = bubble.getBoundingClientRect();
+      const protectedArea = ".shop-controls, .shop-quick-add, .product-actions, .wishlist-button, .product-sticky-action, .size-options, .product-quantity, .restock-form, .product-page-thumbs, .product-zoom";
+      const overlaps = [left + 1, (left + right) / 2, right - 1].some(x =>
+        [top + 1, (top + bottom) / 2, bottom - 1].some(y =>
+          document.elementsFromPoint(x, y).some(element => element.closest(protectedArea))
+        )
+      );
+      setObstructed(overlaps);
+    };
+    let frame = 0;
+    const scheduleCheck = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        checkOverlap();
+      });
+    };
+    const observer = new ResizeObserver(scheduleCheck);
+    document.querySelectorAll("main, .shop-controls, .product-page-copy").forEach(element => observer.observe(element));
+    scheduleCheck();
+    window.addEventListener("scroll", scheduleCheck, { passive: true });
+    window.addEventListener("resize", scheduleCheck);
+    return () => {
+      observer.disconnect();
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", scheduleCheck);
+      window.removeEventListener("resize", scheduleCheck);
+    };
+  }, [corner, offset, pathname]);
 
   // Keep the payment experience focused on the secure checkout flow.
   if (pathname === "/checkout" || pathname.startsWith("/checkout/")) return null;
@@ -75,13 +111,15 @@ export default function WhatsAppFloat({ message }: { message?: string } = {}) {
   return (
     <a
       ref={linkRef}
-      className={`whatsapp-float corner-${corner}${offset ? " is-dragging" : ""}`}
+      className={`whatsapp-float corner-${corner}${offset ? " is-dragging" : ""}${obstructed ? " is-obstructed" : ""}`}
       style={offset ? { transform: `translate(${offset.x}px, ${offset.y}px)` } : undefined}
       href={whatsappHref(draft)}
       draggable={false}
       onDragStart={(event) => event.preventDefault()}
       target="_blank"
       rel="noreferrer"
+      tabIndex={obstructed ? -1 : 0}
+      aria-hidden={obstructed}
       aria-label="Chat with Sana on WhatsApp"
       title="Chat with Sana on WhatsApp (drag to move)"
       onPointerDown={onPointerDown}
