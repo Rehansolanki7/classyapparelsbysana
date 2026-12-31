@@ -97,7 +97,7 @@ export default function ShopClient({ products, categories, settings, initialQuer
   }, [bagOpen]);
 
   const { lines, checkoutItems, bagSubtotal } = useMemo(() => bagForCatalog(bag, products), [bag, products]);
-  const bagCount = bag.reduce((sum, item) => sum + item.quantity, 0);
+  const bagCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
   const checkoutHref = `/checkout?cart=${encodeURIComponent(JSON.stringify(checkoutItems))}`;
 
   function saveBag(next: BagItem[]) {
@@ -160,8 +160,8 @@ export default function ShopClient({ products, categories, settings, initialQuer
 
       <button type="button" className={`overlay ${bagOpen ? "show" : ""}`} onClick={closeBag} aria-label="Close bag" tabIndex={bagOpen ? 0 : -1} />
       <aside ref={bagDialogRef} id="shop-bag" className={`side-panel cart-panel shop-cart-panel ${bagOpen ? "open" : ""}`} aria-hidden={!bagOpen} aria-labelledby="shop-bag-title" aria-modal="true" inert={!bagOpen} role="dialog" tabIndex={-1}>
-        <div className="panel-header"><span id="shop-bag-title">Your bag · {bagCount}</span><button className="icon-button" onClick={closeBag} aria-label="Close bag">×</button></div>
-        {!bag.length ? <div className="empty-cart"><BagIcon /><h2>Your bag is waiting</h2><p>Choose a size and add a piece from the Sana edit.</p><button className="button button-dark" onClick={closeBag}>Continue shopping</button></div> : <div className="cart-content"><BagLines lines={lines} changeQuantity={changeQuantity} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} /><div className="cart-summary"><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></div>{checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <span>→</span></a>}<p className="secure-line">Protected checkout · UPI · Cards</p></div>}
+        <div className="panel-header"><span id="shop-bag-title">Your bag · {bagCount}{bag.length > 0 && !bagCount ? " available" : ""}</span><button className="icon-button" onClick={closeBag} aria-label="Close bag">×</button></div>
+        {!bag.length ? <div className="empty-cart"><BagIcon /><h2>Your bag is waiting</h2><p>Choose a size and add a piece from the Sana edit.</p><button className="button button-dark" onClick={closeBag}>Continue shopping</button></div> : <div className="cart-content"><BagLines lines={lines} changeQuantity={changeQuantity} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} /><div className="cart-summary">{bagCount ? <><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></> : <p>Your saved pieces are currently unavailable.</p>}</div>{checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <span>→</span></a>}<p className="secure-line">Protected checkout · UPI · Cards</p></div>}
       </aside>
     </main>
   );

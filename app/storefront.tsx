@@ -134,7 +134,7 @@ export default function Storefront({ product, products, categories, settings, ac
   }, []);
 
   const { lines, checkoutItems, bagSubtotal } = useMemo(() => bagForCatalog(bag, products), [bag, products]);
-  const bagCount = bag.reduce((sum, item) => sum + item.quantity, 0);
+  const bagCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
   const checkoutHref = `/checkout?cart=${encodeURIComponent(JSON.stringify(checkoutItems))}`;
   const productMessage = `Hi Sana, I’m interested in the ${product.name}${product.color ? ` in ${product.color}` : ""}${selectedSize ? `, size ${selectedSize}` : ""}. Could you help me with sizing and availability?`;
   const sizeHelpMessage = `Hi Sana, I need help choosing a size for the ${product.name}${selectedSize ? ` in size ${selectedSize}` : ""}.`;
@@ -334,13 +334,13 @@ export default function Storefront({ product, products, categories, settings, ac
       </aside>
 
       <aside ref={cartDialogRef} id="shopping-bag" className={`side-panel cart-panel ${cartOpen ? "open" : ""}`} aria-hidden={!cartOpen} aria-labelledby="bag-title" aria-modal="true" inert={!cartOpen} role="dialog" tabIndex={-1}>
-        <div className="panel-header"><span id="bag-title">Your bag · {bagCount}</span><button className="icon-button" onClick={closeCart} aria-label="Close bag"><Icon name="close" /></button></div>
+        <div className="panel-header"><span id="bag-title">Your bag · {bagCount}{bag.length > 0 && !bagCount ? " available" : ""}</span><button className="icon-button" onClick={closeCart} aria-label="Close bag"><Icon name="close" /></button></div>
         {!bag.length ? (
           <div className="empty-cart"><Icon name="bag" size={34} /><h2>Your bag is waiting</h2><p>Start with the first Sana edit.</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.getElementById("shop")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the drop</button></div>
         ) : (
           <div className="cart-content">
             <BagLines lines={lines} changeQuantity={changeQuantity} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} />
-            <div className="cart-summary"><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></div>
+            <div className="cart-summary">{bagCount ? <><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></> : <p>Your saved pieces are currently unavailable.</p>}</div>
             {checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <Icon name="arrow" size={18} /></a>}<p className="secure-line"><Icon name="shield" size={16} /> Protected checkout · UPI · Cards</p>
           </div>
         )}
