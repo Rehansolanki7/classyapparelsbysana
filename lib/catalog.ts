@@ -199,11 +199,11 @@ export async function getProductBySlug(slug: string): Promise<CatalogProduct | n
 }
 
 /** Customer-facing catalog data uses units that are not already held by checkout. */
-function forStorefront(product: CatalogProduct): CatalogProduct {
+export function forStorefront(product: CatalogProduct): CatalogProduct {
   return {
     ...product,
     variants: product.variants
-      .filter((variant) => product.hasSizes ? variant.size !== "One size" || variant.active : variant.size === "One size")
+      .filter((variant) => variant.active && (product.hasSizes ? variant.size !== "One size" : variant.size === "One size"))
       .map((variant) => ({ ...variant, stock: variant.availableStock })),
   };
 }

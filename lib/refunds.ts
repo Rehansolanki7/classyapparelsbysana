@@ -1,5 +1,5 @@
 import { completeRefundOnce, recordPendingRefund } from "./orders";
-import { and, eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getDb } from "../db";
 import { orders } from "../db/schema";
 import { errorCode, recordEvent } from "./logging";
@@ -19,19 +19,16 @@ function basicAuthorization(keyId: string, keySecret: string) {
 export async function requestFullRefund(orderId: string, fallbackReason = "Customer cancellation"): Promise<RefundAttempt> {
   const db = getDb();
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-  if (!order || !order.razorpayPaymentId || order.paymentStatus === "refunded" || order.status === "refunded") return "not_eligible";
-  if (order.paymentStatus !== "captured") return "not_eligible";
+  // Capture already quarantined the order before scheduling this task.
+  // Never initiate refunds on shippable orders, or return failed attempts to fulfilment.
+  if (!order?.razorpayPaymentId || order.status !== "refund_pending" || order.paymentStatus !== "captured") return "not_eligible";
+  if (order.refundId) return "pending";
 
   const keyId = process.env.RAZORPAY_KEY_ID?.trim();
   const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
   if (!keyId || !keySecret) return "failed";
 
   const reason = (order.refundReason || fallbackReason).trim().slice(0, 300) || "Customer cancellation";
-  const claim = await db
-    .update(orders)
-    .set({ status: "refund_pending", refundReason: reason, updatedAt: sql`CURRENT_TIMESTAMP` })
-    .where(and(eq(orders.id, order.id), eq(orders.status, order.status), eq(orders.paymentStatus, "captured")));
-  if (!claim[0].affectedRows) return "not_eligible";
 
   let response: Response;
   try {
