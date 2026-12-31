@@ -122,6 +122,7 @@ test("CSV export includes complete order details and prices for multiple product
     razorpayOrderId: "order_test",
     razorpayPaymentId: "pay_test",
     legalHold: true,
+    customerNotificationStatus: "failed",
     items: [
       { productName: "Blue dress", size: "M", quantity: 1, unitPricePaise: 100000, totalPaise: 100000 },
       { productName: 'Silk, "Rose"', size: "L", quantity: 2, unitPricePaise: 35500, totalPaise: 71000 },
@@ -160,6 +161,7 @@ test("CSV export includes complete order details and prices for multiple product
   assert.equal(record["Razorpay order ID"], "order_test");
   assert.equal(record["Razorpay payment ID"], "pay_test");
   assert.equal(record["Admin notification status"], "sent");
+  assert.equal(record["Customer notification status"], "failed");
   assert.equal(record["Legal hold"], "Yes");
 });
 

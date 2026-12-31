@@ -16,7 +16,7 @@ import BagLines from "../components/bag-lines";
 import { addBagQuantity, bagForCatalog, type BagItem, readStoredBag, writeStoredBag } from "../../lib/bag-storage";
 import { inPriceBand, priceBands } from "../../lib/price-bands";
 import { matchesCatalogQuery } from "../../lib/catalog-search";
-import { hasAvailableSize, normalizeBaseColour } from "../../lib/mobile-shop";
+import { hasAvailableSize, normalizeBaseColour, shopColourFilter, shopProductHref } from "../../lib/mobile-shop";
 
 function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
@@ -28,7 +28,6 @@ export default function ShopClient({ products, categories, settings, initialBagO
   const params = useSearchParams();
   const categorySlug = params.get("category");
   const category = categorySlug && categories.some((item) => item.slug === categorySlug) ? categorySlug : "all";
-  const colour = params.get("colour") || "all";
   const availability = params.get("availability") || "all";
   const priceBand = params.get("price") || "all";
   const sizeFilter = params.get("size") || "all";
@@ -49,6 +48,7 @@ export default function ShopClient({ products, categories, settings, initialBagO
   const bagDialogRef = useOverlayDialog<HTMLElement>(bagOpen, closeBag);
   // Colours are typed in by hand ("BLACK", "Black", "black"), so list and match them ignoring case and Unicode styling.
   const colours = useMemo(() => [...new Set(products.map((product) => normalizeBaseColour(product.color)).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [products]);
+  const colour = shopColourFilter(params.get("colour"), colours);
   const sizes = useMemo(() => [...new Set(products.flatMap((product) => product.variants.filter((variant) => variant.active && variant.stock > 0).map((variant) => variant.size)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [products]);
   // Price options come from the real catalogue range, so the dropdown always matches what is on sale.
   const bands = useMemo(() => priceBands(products.map((product) => product.price)), [products]);
@@ -98,7 +98,7 @@ export default function ShopClient({ products, categories, settings, initialBagO
     if (sort !== "featured") params.set("sort", sort);
     if (singleColumn) params.set("view", "single");
     const returnTo = `/shop${params.size ? `?${params.toString()}` : ""}`;
-    return `/products/${slug}?returnTo=${encodeURIComponent(returnTo)}`;
+    return shopProductHref(slug, returnTo);
   }
   function rememberScroll() {
     try { sessionStorage.setItem("classy-shop-scroll", String(window.scrollY)); }
@@ -189,7 +189,7 @@ export default function ShopClient({ products, categories, settings, initialBagO
         const sizes = product.variants.filter((variant) => variant.active && variant.stock > 0);
         const canBuy = product.hasSizes ? sizes.length > 0 : product.variants.some((variant) => variant.active && variant.stock > 0);
         return <article className="shop-card" key={product.id}><Link href={productHref(product.slug)} onClick={rememberScroll} className="shop-card-image" tabIndex={-1} aria-hidden="true"><img {...photo(product.images[0], singleColumn ? "detail" : "card")} alt={product.name} loading="lazy" decoding="async" />{stock <= 3 && <span>{stock === 0 ? "Sold out" : `Only ${stock} left`}</span>}</Link><div><p>{[product.category, product.color].filter(Boolean).join(" · ") || "Sana edit"}</p><h2><Link href={productHref(product.slug)} onClick={rememberScroll}>{product.name}</Link></h2><div className="shop-price"><strong>{money(product.price)}</strong>{product.compareAt > product.price && <del>{money(product.compareAt)}</del>}</div><p className="card-sizes">{product.hasSizes ? (sizes.map((variant) => variant.size).join(" · ") || "Restocking soon") : "Free-size · no size needed"}</p><div className="shop-quick-add">{product.hasSizes ? <label><span className="sr-only">Choose size for {product.name}</span><SizeSelect value={selectedSizes[product.id] ?? ""} options={sizes} onChange={(size) => { setSelectedSizes((current) => ({ ...current, [product.id]: size })); setNoticeId(""); }} label={`Choose size for ${product.name}`} disabled={!sizes.length || !hydrated} /></label> : <span className="no-size-quick-add">No size needed</span>}<button onClick={() => addToBag(product)} disabled={!canBuy || !hydrated}>Add to bag<span className="sr-only">: {product.name}</span></button></div>{noticeId === product.id && <p className="quick-add-notice" role="alert">{product.hasSizes ? "Choose a size first." : "This piece is sold out."}</p>}{noticeId === `${product.id}:bag-full` && <p className="quick-add-notice" role="alert">Your bag is full (10 different pieces). Remove a piece before adding another.</p>}{noticeId === `${product.id}:quantity-limit` && <p className="quick-add-notice" role="status">You already have the maximum available quantity of this size in your bag.</p>}</div></article>;
-      })}</section> : <div className="shop-empty"><h2>{selectedCategory && !query.trim() && colour === "all" && availability === "all" && priceBand === "all" ? `No pieces in ${selectedCategory.name} yet.` : "No pieces match those filters."}</h2><button className="text-link" onClick={clearFilters}>Clear all filters</button></div>}
+      })}</section> : <div className="shop-empty"><h2>{selectedCategory && !query.trim() && filterCount === 0 ? `No pieces in ${selectedCategory.name} yet.` : "No pieces match those filters."}</h2><button className="text-link" onClick={clearFilters}>Clear all filters</button></div>}
       <section className="shop-help"><div><p className="kicker">Not sure about fit?</p><h2>Sana can help you choose.</h2></div><p>Send your usual size or measurements on WhatsApp. We’ll compare them with the garment before you order.</p><a className="button button-dark" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Ask on WhatsApp</a></section>
       <footer className="shop-footer"><span>© 2026 Classy Apparels by Sana</span><div><Link href="/account">My orders</Link><Link href="/track-order">Track order</Link><Link href="/policies">Shipping · Exchanges · Privacy</Link></div></footer>
 

@@ -19,7 +19,17 @@ function rupees(paise: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(paise / 100);
 }
 
-export async function sendPaidOrderNotifications(orderId: string, force = false) {
+type DeliveryState = Pick<typeof orders.$inferSelect, "adminNotificationStatus" | "adminNotifiedAt" | "customerNotificationStatus">;
+
+export function shouldSendOrderMail(order: DeliveryState, recipient: "admin" | "customer", forceAdmin = false) {
+  if (recipient === "admin") return forceAdmin || order.adminNotificationStatus !== "sent";
+  if (order.customerNotificationStatus === "sent") return false;
+  // Older orders recorded only the store delivery. Never replay those receipts.
+  if (!order.customerNotificationStatus && (order.adminNotificationStatus === "sent" || order.adminNotifiedAt)) return false;
+  return true;
+}
+
+export async function sendPaidOrderNotifications(orderId: string, forceAdmin = false) {
   const db = getDb();
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
   if (!order || order.paymentStatus !== "captured" || !["paid", "processing", "shipped", "delivered"].includes(order.status)) return false;
@@ -34,26 +44,24 @@ export async function sendPaidOrderNotifications(orderId: string, force = false)
   const trackingUrl = `${siteUrl}/track-order?order=${encodeURIComponent(order.orderNumber)}`;
   const customerHtml = `<div style="font-family:Arial,sans-serif;color:#223133;max-width:640px"><h1 style="font-family:Georgia,serif;font-weight:400">Your Classy Apparels order is confirmed</h1><p>Hi ${escapeHtml(order.customerName)},</p><p>We received your payment for order <strong>${escapeHtml(order.orderNumber)}</strong>.</p><p><a href="${trackingUrl}" style="display:inline-block;padding:12px 18px;background:#223133;color:#fff;text-decoration:none">Track your order</a></p><table style="width:100%;border-collapse:collapse;border-top:1px solid #d8dddd;border-bottom:1px solid #d8dddd">${itemRows}</table><p style="font-size:20px"><strong>Total: ${escapeHtml(rupees(order.totalPaise))}</strong></p><p>Delivery address: ${address}</p><p>Need help? Reply to this email or message us on WhatsApp.</p></div>`;
 
-  // A retry must never re-send the other recipient's successful mail.
-  // Older orders have no customer status. Do not replay historical receipts.
   async function notify(recipient: "admin" | "customer") {
     if (!order) return false;
     const admin = recipient === "admin";
-    const previous = admin ? order.adminNotificationStatus : order.customerNotificationStatus;
-    if (previous === "sent" || (!admin && force && !previous && order.adminNotificationStatus === "sent")) return true;
+    if (!shouldSendOrderMail(order, recipient, forceAdmin)) return true;
     const to = admin ? config.adminEmail : order.email;
     let status: "not_configured" | "sent" | "failed" = "not_configured";
     if (to && config.fromEmail) {
       try {
         await sendMail(admin
           ? { to, subject: `Paid order ${order.orderNumber} · ${rupees(order.totalPaise)}`, html: adminHtml, replyTo: order.email }
-          : { to, subject: `Order ${order.orderNumber} confirmed`, html: customerHtml });
+          : { to, subject: `Order ${order.orderNumber} confirmed`, html: customerHtml, replyTo: config.adminEmail || undefined });
         status = "sent";
       } catch { status = "failed"; }
     }
+    const updatedAt = sql`CURRENT_TIMESTAMP`;
     await db.update(orders).set(admin
-      ? { adminNotificationStatus: status, adminNotifiedAt: status === "sent" ? sql`CURRENT_TIMESTAMP` : undefined }
-      : { customerNotificationStatus: status }).where(eq(orders.id, orderId));
+      ? { adminNotificationStatus: status, adminNotifiedAt: status === "sent" ? updatedAt : undefined, updatedAt }
+      : { customerNotificationStatus: status, updatedAt }).where(eq(orders.id, orderId));
     return status === "sent";
   }
   const delivered = await Promise.allSettled([notify("admin"), notify("customer")]);

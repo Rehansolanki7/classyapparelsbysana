@@ -8,7 +8,7 @@ const headers = [
   "City", "State", "Postal code", "Country", "Customer note", "Items",
   "Subtotal (INR)", "Coupon code", "Discount (INR)", "Shipping (INR)", "Total (INR)",
   "Courier", "Tracking number", "Tracking URL", "Shipped at (UTC)", "Delivered at (UTC)",
-  "Razorpay order ID", "Razorpay payment ID", "Refund ID", "Refund reason", "Admin notification status", "Legal hold",
+  "Razorpay order ID", "Razorpay payment ID", "Refund ID", "Refund reason", "Admin notification status", "Legal hold", "Customer notification status",
 ];
 
 function csvCell(value: string | number | null) {
@@ -30,7 +30,7 @@ function orderLine(order: AdminOrder) {
     (order.subtotalPaise / 100).toFixed(2), order.couponCode, (order.discountPaise / 100).toFixed(2),
     (order.shippingPaise / 100).toFixed(2), (order.totalPaise / 100).toFixed(2),
     order.courierName, order.trackingNumber, order.trackingUrl, order.shippedAt, order.deliveredAt,
-    order.razorpayOrderId, order.razorpayPaymentId, order.refundId, order.refundReason, order.adminNotificationStatus, order.legalHold ? "Yes" : "No",
+    order.razorpayOrderId, order.razorpayPaymentId, order.refundId, order.refundReason, order.adminNotificationStatus, order.legalHold ? "Yes" : "No", order.customerNotificationStatus,
   ]);
 }
 

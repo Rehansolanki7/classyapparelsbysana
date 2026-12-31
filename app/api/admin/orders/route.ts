@@ -107,15 +107,15 @@ export async function PATCH(request: Request) {
 export async function POST(request: Request) {
   const rejected = await rejectUnlessAdmin(request);
   if (rejected) return rejected;
-  let payload: { id?: string; action?: "resend_notification" | "reconcile_payment" | "refund"; reason?: string; restock?: boolean };
+  let payload: { id?: string; action?: "retry_notification" | "resend_notification" | "reconcile_payment" | "refund"; reason?: string; restock?: boolean };
   try {
     payload = await request.json() as typeof payload;
   } catch {
     return Response.json({ error: "Invalid order action" }, { status: 400 });
   }
   if (!payload.id || !payload.action) return Response.json({ error: "Invalid order action" }, { status: 400 });
-  if (payload.action === "resend_notification") {
-    const sent = await sendPaidOrderNotifications(payload.id, true);
+  if (payload.action === "retry_notification" || payload.action === "resend_notification") {
+    const sent = await sendPaidOrderNotifications(payload.id, payload.action === "resend_notification");
     return sent ? Response.json({ ok: true, status: "sent" }) : Response.json({ error: "Email notification could not be sent. Check the email integration settings.", status: "failed" }, { status: 503 });
   }
 

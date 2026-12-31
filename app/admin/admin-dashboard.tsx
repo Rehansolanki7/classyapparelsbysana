@@ -203,7 +203,7 @@ function activityCategory(event: SystemEvent): Exclude<ActivityCategory, "all"> 
 
 function activityGuidance(eventType: string) {
   const guidance: Record<string, string> = {
-    "checkout.payment_order_unavailable": "Meaning: the site prepared a temporary checkout, but Razorpay did not return a valid payment order. No payment was taken and the temporary stock reservation was released. Customer contact and address details are intentionally scrubbed from this unpaid attempt.",
+    "checkout.payment_order_unavailable": "Meaning: the site prepared a temporary checkout, but Razorpay did not return a valid payment order. No payment was taken and the temporary stock reservation was released.",
     "checkout.payment_order_save_failed": "Meaning: Razorpay returned a payment order, but the site could not save its reference locally. The temporary reservation was released; check the gateway dashboard before retrying.",
     "checkout.reservation_failed": "Meaning: the site could not reserve the selected stock, so payment was not opened.",
     "checkout.order_creation_failed": "Meaning: the site could not create the local checkout record. Payment should not have been opened.",
@@ -620,11 +620,19 @@ export default function AdminDashboard({
   }
 
   async function showNewProduct(id?: string) {
-    if (!id) throw new Error("Missing product reference");
-    const response = await fetch("/api/admin/products", { cache: "no-store" });
-    const result = await response.json() as { products?: CatalogProduct[] };
+    // Creation already succeeded. A failed refresh must not prompt another import.
+    let result: { products?: CatalogProduct[] };
+    try {
+      if (!id) throw new Error("Missing product reference");
+      const response = await fetch("/api/admin/products", { cache: "no-store" });
+      if (!response.ok) throw new Error("Products unavailable");
+      result = await response.json();
+    } catch {
+      setNotice("Draft saved. Refresh to open it.");
+      return;
+    }
     const created = result.products?.find(product => product.id === id);
-    if (!response.ok || !created || !result.products) {
+    if (!created || !result.products) {
       setNotice("Draft saved. Refresh to open it.");
       return;
     }
@@ -1049,10 +1057,10 @@ export default function AdminDashboard({
   const resendOrderAlert = guard(async (id: string) => {
     setBusy(true);
     setNotice("");
-    const response = await fetch("/api/admin/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action: "resend_notification" }) });
+    const response = await fetch("/api/admin/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action: "retry_notification" }) });
     const result = (await response.json()) as { error?: string };
     if (response.ok) {
-      setOrders((current) => current.map((order) => order.id === id ? { ...order, adminNotificationStatus: "sent", customerNotificationStatus: "sent" } : order));
+      setOrders((current) => current.map((order) => order.id === id ? { ...order, adminNotificationStatus: "sent", customerNotificationStatus: order.customerNotificationStatus ? "sent" : null } : order));
       setNotice("Order email alert sent.");
     } else setNotice(result.error || "Could not send the order alert");
     setBusy(false);

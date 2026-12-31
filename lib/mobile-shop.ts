@@ -5,12 +5,32 @@ export function normalizeBaseColour(value: string): string {
   return normalized.split(" ").find(word => COLOUR_NAMES.includes(word)) ?? "";
 }
 
-export function safeShopReturnTo(value: string | null | undefined): string {
-  if (!value || !value.startsWith("/shop") || value.startsWith("//") || value.includes("\\")) return "/shop";
-  try { const url = new URL(value, "https://classyapparelsbysana.com"); return url.origin === "https://classyapparelsbysana.com" && url.pathname === "/shop" ? `${url.pathname}${url.search}` : "/shop"; }
-  catch { return "/shop"; }
+export function shopColourFilter(value: string | null, colours: string[]): string {
+  const colour = normalizeBaseColour(value ?? "");
+  return colours.includes(colour) ? colour : "all";
+}
+
+export function safeShopReturnTo(input: string | string[] | null | undefined): string {
+  const value = Array.isArray(input) ? input[0] : input;
+  if (!value?.startsWith("/shop") || value.includes("\\")) return "/shop";
+  try {
+    const url = new URL(value, "https://classyapparelsbysana.com");
+    return url.origin === "https://classyapparelsbysana.com" && (url.pathname === "/shop" || url.pathname === "/shop/")
+      ? `/shop${url.search}`
+      : "/shop";
+  } catch { return "/shop"; }
+}
+
+export function shopProductHref(slug: string, returnTo: string): string {
+  const path = `/products/${slug}`;
+  return returnTo === "/shop" ? path : `${path}?returnTo=${encodeURIComponent(returnTo)}`;
 }
 
 export function hasAvailableSize(variants: Array<{ size: string; active: boolean; stock: number }>, requestedSize: string): boolean {
   return variants.some((variant) => variant.active && variant.stock > 0 && variant.size === requestedSize);
+}
+
+export function gallerySwipeStep(dx: number, dy: number) {
+  if (Math.abs(dx) <= 40 || Math.abs(dx) <= Math.abs(dy)) return 0;
+  return dx < 0 ? 1 : -1;
 }
