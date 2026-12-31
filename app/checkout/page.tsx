@@ -109,9 +109,14 @@ export default async function CheckoutPage({
       return <CheckoutClient products={[]} initialItems={[]} initialCustomer={initialCustomer} savedAddresses={savedAddresses}
         pendingOrderNumber={pending} pendingOrderStatus={pendingOrderStatus} />;
     }
+    return <main className="checkout-shell checkout-success">
+      <h1>We couldn’t find this order in your account.</h1>
+      <p>Check the order number and the email used at checkout before trying to pay again.</p>
+      <Link className="button button-dark" href="/account">View my orders</Link>
+    </main>;
   }
 
-  if (!selections.length && (!pending || initialCustomer)) {
+  if (!selections.length && !pending) {
     return <main className="checkout-shell checkout-success checkout-empty">
       <BrandLogo variant="stacked" className="checkout-success-brand" priority />
       <p className="kicker">Your bag</p>
