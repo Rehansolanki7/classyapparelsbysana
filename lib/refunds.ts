@@ -1,4 +1,5 @@
-import { eq, sql } from "drizzle-orm";
+import { completeRefundOnce, recordPendingRefund } from "./orders";
+import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { orders } from "../db/schema";
 import { errorCode, recordEvent } from "./logging";
@@ -26,10 +27,11 @@ export async function requestFullRefund(orderId: string, fallbackReason = "Custo
   if (!keyId || !keySecret) return "failed";
 
   const reason = (order.refundReason || fallbackReason).trim().slice(0, 300) || "Customer cancellation";
-  await db
+  const claim = await db
     .update(orders)
     .set({ status: "refund_pending", refundReason: reason, updatedAt: sql`CURRENT_TIMESTAMP` })
-    .where(eq(orders.id, order.id));
+    .where(and(eq(orders.id, order.id), eq(orders.status, order.status), eq(orders.paymentStatus, "captured")));
+  if (!claim[0].affectedRows) return "not_eligible";
 
   let response: Response;
   try {
@@ -50,18 +52,10 @@ export async function requestFullRefund(orderId: string, fallbackReason = "Custo
 
   const refund = await response.json() as { id?: string; status?: string };
   if (!refund.id) return "failed";
-  const processed = refund.status === "processed";
-  await db
-    .update(orders)
-    .set({
-      status: processed ? "refunded" : "refund_pending",
-      paymentStatus: processed ? "refunded" : "captured",
-      refundId: refund.id,
-      refundReason: reason,
-      updatedAt: sql`CURRENT_TIMESTAMP`,
-    })
-    .where(eq(orders.id, order.id));
-  return processed ? "processed" : "pending";
+  if (refund.status === "processed") {
+    return await completeRefundOnce(order.id, refund.id) ? "processed" : "failed";
+  }
+  return recordPendingRefund(order.id, refund.id);
 }
 
 /** Best-effort post-response action; any failure remains visibly refundable in Admin. */
