@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { photo } from "../../../lib/photo";
 import { useRouter } from "next/navigation";
 import type { CatalogProduct } from "../../../lib/catalog";
 import { readJsonResponse } from "../../../lib/http";
@@ -113,7 +114,7 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
     <main className="product-page">
       <ShopHeader bagCount={bagCount} back={{ href: safeShopReturnTo(returnTo), label: "← Shop" }} helpHref={whatsappHref(`Hi Sana, I have a question about the ${product.name}.`)} />
       <div className="product-page-grid">
-        <section className="product-page-gallery"><div className="product-page-main"><img src={images[image] ?? images[0]} alt={`${product.name}, view ${image + 1}`} fetchPriority="high" decoding="async" /></div><div className="product-page-thumbs">{images.map((url, index) => <button key={url} className={image === index ? "active" : ""} onClick={() => setImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><img src={url} alt="" loading="lazy" decoding="async" /></button>)}</div></section>
+        <section className="product-page-gallery"><div className="product-page-main"><img {...photo(images[image] ?? images[0], "detail")} alt={`${product.name}, view ${image + 1}`} fetchPriority="high" decoding="async" /></div><div className="product-page-thumbs">{images.map((url, index) => <button key={url} className={image === index ? "active" : ""} onClick={() => setImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><img {...photo(url, "thumb")} alt="" loading="lazy" decoding="async" /></button>)}</div></section>
         <section className="product-page-copy">
           <p className="kicker">{product.eyebrow}</p>
           <h1>{product.name}</h1>

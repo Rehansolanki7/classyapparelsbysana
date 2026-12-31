@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { photo } from "../lib/photo";
 import type { CatalogProduct } from "../lib/catalog";
 import type { ManagedCategory } from "../lib/categories";
 import type { StorefrontSettings } from "../lib/storefront-settings";
@@ -270,7 +271,7 @@ export default function Storefront({ product, products, categories, settings, ac
         <div className="category-showcase-heading"><div><p className="kicker">Shop by category</p><h2 id="category-showcase-title">Find your<br /><em>kind of style.</em></h2></div>{categoryScroll.overflow && <div className="category-carousel-controls"><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: -300, behavior: "smooth" })} disabled={!categoryScroll.canPrev} aria-label="See previous categories">←</button><button type="button" onClick={() => document.getElementById("home-category-track")?.scrollBy({ left: 300, behavior: "smooth" })} disabled={!categoryScroll.canNext} aria-label="See more categories">→</button></div>}</div>
         <div className="category-track" id="home-category-track" tabIndex={0} aria-label="Product categories">
           {categoryCards.map((category) => <Link className="category-card" href={`/shop?category=${encodeURIComponent(category.slug)}`} key={category.id}>
-            <div className="category-card-image"><img src={category.image} alt="" loading="lazy" decoding="async" /></div>
+            <div className="category-card-image"><img {...photo(category.image, "card")} alt="" loading="lazy" decoding="async" /></div>
             <div className="category-card-copy"><strong>{category.name}</strong><small>{category.productCount} piece{category.productCount === 1 ? "" : "s"}</small><span>Explore category <Icon name="arrow" size={15} /></span></div>
           </Link>)}
         </div>
@@ -284,11 +285,11 @@ export default function Storefront({ product, products, categories, settings, ac
       <section className="product-showcase">
         <div className="gallery-column">
           <div className="main-product-image">
-            <img src={galleryImages[selectedImage] ?? coverImage} alt={`${product.name}, view ${selectedImage + 1}`} decoding="async" />
+            <img {...photo(galleryImages[selectedImage] ?? coverImage, "detail")} alt={`${product.name}, view ${selectedImage + 1}`} decoding="async" />
             <span className="product-badge">{product.badge}</span>
           </div>
           <div className="thumbnail-row" aria-label="Product images">
-            {galleryImages.map((image, index) => <button key={image} className={selectedImage === index ? "active" : ""} onClick={() => setSelectedImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={selectedImage === index}><img src={image} alt="" loading="lazy" decoding="async" /></button>)}
+            {galleryImages.map((image, index) => <button key={image} className={selectedImage === index ? "active" : ""} onClick={() => setSelectedImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={selectedImage === index}><img {...photo(image, "thumb")} alt="" loading="lazy" decoding="async" /></button>)}
           </div>
         </div>
 
@@ -315,8 +316,8 @@ export default function Storefront({ product, products, categories, settings, ac
 
       <section className={`detail-story${detailSecondaryImage ? "" : " single-image"}`}>
         <div className="detail-copy"><p className="kicker">{settings.detailKicker}</p><h2>{settings.detailHeading}</h2><p>{settings.detailBody || product.description}</p><button className="text-link" onClick={() => { setSelectedImage(Math.min(2, galleryImages.length - 1)); document.getElementById("shop")?.scrollIntoView({ behavior: "smooth" }); }}>See the close-up <Icon name="arrow" size={17} /></button></div>
-        <div className="detail-image"><img src={detailPrimaryImage} alt={`${product.name}, detail view`} loading="lazy" decoding="async" /></div>
-        {detailSecondaryImage && <div className="detail-image second"><img src={detailSecondaryImage} alt={`${product.name}, alternate detail view`} loading="lazy" decoding="async" /></div>}
+        <div className="detail-image"><img {...photo(detailPrimaryImage, "detail")} alt={`${product.name}, detail view`} loading="lazy" decoding="async" /></div>
+        {detailSecondaryImage && <div className="detail-image second"><img {...photo(detailSecondaryImage, "detail")} alt={`${product.name}, alternate detail view`} loading="lazy" decoding="async" /></div>}
       </section>
 
       <section className="story-section" id="story">
@@ -357,7 +358,7 @@ export default function Storefront({ product, products, categories, settings, ac
           <div className="empty-cart"><Icon name="bag" size={34} /><h2>Your bag is waiting</h2><p>Start with the first Sana edit.</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.getElementById("shop")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the drop</button></div>
         ) : (
           <div className="cart-content">
-            <div className="shop-bag-items">{bagLines.map(({ item, product: bagProduct, index }) => <div className="shop-bag-item" key={`${item.productId}-${item.size}`}><img src={bagProduct.images[0]} alt="" loading="lazy" decoding="async" /><div><strong>{bagProduct.name}</strong><span>Size {item.size}</span><small>{money(bagProduct.price * item.quantity)}</small><div className="quantity-control"><button onClick={() => changeQuantity(index, item.quantity - 1)} aria-label="Decrease quantity">−</button><span>{item.quantity}</span><button onClick={() => changeQuantity(index, item.quantity + 1)} aria-label="Increase quantity">+</button></div></div><button className="bag-remove" onClick={() => changeQuantity(index, 0)} aria-label={`Remove ${bagProduct.name}`}>×</button></div>)}</div>
+            <div className="shop-bag-items">{bagLines.map(({ item, product: bagProduct, index }) => <div className="shop-bag-item" key={`${item.productId}-${item.size}`}><img {...photo(bagProduct.images[0], "thumb")} alt="" loading="lazy" decoding="async" /><div><strong>{bagProduct.name}</strong><span>Size {item.size}</span><small>{money(bagProduct.price * item.quantity)}</small><div className="quantity-control"><button onClick={() => changeQuantity(index, item.quantity - 1)} aria-label="Decrease quantity">−</button><span>{item.quantity}</span><button onClick={() => changeQuantity(index, item.quantity + 1)} aria-label="Increase quantity">+</button></div></div><button className="bag-remove" onClick={() => changeQuantity(index, 0)} aria-label={`Remove ${bagProduct.name}`}>×</button></div>)}</div>
             <div className="cart-summary"><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></div>
             <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <Icon name="arrow" size={18} /></a><p className="secure-line"><Icon name="shield" size={16} /> Protected checkout · UPI · Cards</p>
           </div>

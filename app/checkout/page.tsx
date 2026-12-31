@@ -55,7 +55,8 @@ export default async function CheckoutPage({
   searchParams: Promise<{ product?: string; size?: string; qty?: string; cart?: string; pending?: string }>;
 }) {
   const params = await searchParams;
-  const [catalog, user] = await Promise.all([getStorefrontProducts(), currentUser()]);
+  const productIds = params.cart ? requestedCart(params.cart).map(item => item.productId) : params.product ? [params.product] : [];
+  const [catalog, user] = await Promise.all([getStorefrontProducts([...new Set(productIds)]), currentUser()]);
   const products = catalog.filter((product) => product.status === "active");
   let savedAddresses: Array<{ id: string; label: string; recipientName: string; phone: string; addressLine1: string; addressLine2: string; city: string; state: string; countryCode: string; postalCode: string; isDefault: boolean }> = [];
   if (user && !user.adminAuthenticated) {
