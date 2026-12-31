@@ -10,6 +10,7 @@ const layouts = {
 // uploads. Leave external URLs alone and keep the original on resize error.
 export function photo(src: string, layout: keyof typeof layouts) {
   if (!/^\/(products|media|uploads)\//.test(src)) return { src };
+  // Only return sizing and source attributes. The rendering element owns its alt text.
   const { props } = getImageProps({ src, width: 1200, height: 1600, sizes: layouts[layout], alt: "" });
   return {
     src: props.src, srcSet: props.srcSet, sizes: props.sizes,

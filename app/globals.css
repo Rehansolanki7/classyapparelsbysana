@@ -556,7 +556,7 @@ footer a:hover, footer button:hover { color: white; }
 .panel-header { height: 77px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px 0 28px; border-bottom: 1px solid var(--line); font-family: var(--serif); font-size: 20px; }
 .menu-panel nav { display: flex; flex-direction: column; padding: 18px 28px 28px; }
 .menu-panel nav a, .menu-panel nav button { min-height: 60px; display: flex; align-items: center; justify-content: space-between; border: 0; border-bottom: 1px solid var(--line); padding: 0; background: none; cursor: pointer; font-family: var(--serif); font-size: 22px; }
-.menu-instagram { position: static; margin: 0 28px 24px; display: flex; align-items: center; gap: 10px; color: var(--berry); font-size: 12px; }
+.menu-instagram { position: relative; margin: 0 28px 24px; display: flex; align-items: center; gap: 10px; color: var(--berry); font-size: 12px; }
 .menu-panel { overflow-y: auto; overscroll-behavior: contain; }
 .empty-cart { height: calc(100% - 77px); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 35px; text-align: center; }
 .empty-cart svg { color: var(--aqua-deep); }
@@ -1951,6 +1951,7 @@ footer > div:not(.footer-brand):not(.footer-bottom) { gap: 0; }
   .shop-heading h1 { font-size: 38px; }
   .shop-heading > p:last-child { display: none; }
   .shop-controls { position: sticky; top: 0; z-index: 20; background: #fbf8f3; }
+  .product-page { padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
   .product-sticky-action { display: flex; }
 }
 /* Keep the catalogue's product focus visible on short phone viewports. */
@@ -1994,5 +1995,4 @@ body:has(.product-zoom) { overflow: hidden; }
   .shop-grid:not(.shop-grid-single) .shop-card h2 { font-size: 18px; }
   .shop-grid:not(.shop-grid-single) .shop-price { flex-wrap: wrap; gap: 5px; }
   .shop-grid:not(.shop-grid-single) .size-select-trigger { padding-inline: 7px; }
-  .product-page { padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
 }
