@@ -1,0 +1,116 @@
+# PR #27 local verification
+
+Commit `64aeb3af3edb00ff6b575512f44584893a2e8a8b`
+
+Local Next.js production build using Node 24.24.0, npm 11.21.3 and a separate MariaDB database with sample data. This is a filtered extract of the local build and test logs. No Hostinger deployment or GitHub CI result is included.
+
+The test command runs the Node suite, ESLint and TypeScript. The build also runs the project’s migration script. Use an isolated database when repeating it.
+
+```text
+> npm run db:migrate && NEXT_TEST_WASM_DIR=node_modules/@next/swc-wasm-nodejs next build --webpack
+▲ Next.js 16.5.2 (webpack)
+✓ Compiled successfully in 15.6s
+  Finished TypeScript in 9.0s ...
+✓ Generating static pages using 8 workers (41/41) in 1620ms
+Route (app)
+✔ activity days follow India time, so 18:30 UTC is already the next day (17.819616ms)
+✔ the day filter keeps only the chosen India day, and an empty day means all days (1.848872ms)
+✔ activity timestamps are shown in India time (5.638495ms)
+✔ event names become readable labels without repeated words (2.73824ms)
+✔ every event recorded in the source code has a plain-language label (553.188482ms)
+✔ admin activity is a dedicated, searchable and filterable workspace (27.887607ms)
+✔ admin overview surfaces active products that need restocking (73.447428ms)
+✔ admin overview alerts on captured paid orders waiting for fulfilment (208.192483ms)
+✔ notification bell says what it counts and its panel id always exists for aria-controls (18.552346ms)
+✔ admin product rows open the selected product editor (23.291831ms)
+✔ admin refreshes orders while the overview is open (5.317915ms)
+✔ hero slides keep the admin's order and drop unknown, inactive and repeated products (1.518555ms)
+✔ hero slides never exceed the slideshow limit (0.273212ms)
+✔ the retired access-key-only route cannot issue an administrator session (5.672628ms)
+✔ a PIN without a valid access key cannot issue an administrator session (10.501497ms)
+✔ the PIN request route cannot set an administrator session (22.802386ms)
+✔ a verified administrator session lasts 24 hours (10.737517ms)
+✔ mobile Admin navigation uses the accessible drawer instead of a scrolling bottom bar (70.250647ms)
+✔ admin order dates must be real calendar days (3.284353ms)
+✔ order date filter uses the India calendar day, not UTC (0.474044ms)
+✔ order date filter treats empty bounds as open-ended and rejects bad times (0.127282ms)
+✔ admin fulfilment view includes paid-order delivery details and keeps payment review separate (21.547053ms)
+✔ cancel and refund is only offered and accepted before an order ships (9.621942ms)
+✔ order limits accept whole numbers within the supported range (0.905463ms)
+✔ order filtering matches fulfilment status and searches item names (2.887386ms)
+✔ CSV export includes older batches and filters across all stored orders (23.960876ms)
+✔ CSV export escapes spreadsheet formulas, quotes and newlines (54.968797ms)
+✔ CSV export includes complete order details and prices for multiple products in one row (7.43494ms)
+✔ CSV export keeps orders with no remaining items (0.422165ms)
+✔ CSV export fails instead of returning a partial download when a batch fails (14.411912ms)
+✔ order listing and CSV export reject unauthenticated requests (19.551288ms)
+✔ admin keeps failures visible, refreshes known orders and scopes uploads to their product (30.941345ms)
+✔ restock requests can be renewed and customer mail is tracked separately (105.839836ms)
+✔ bag additions enforce one ten-line cap and report the actual quantity (2.386953ms)
+✔ direct purchase cleanup removes purchased quantities only (1.299095ms)
+✔ cookie bag remains readable and writable when local storage throws (0.840195ms)
+✔ currency formatting retains paise and international address rules match checkout (22.823793ms)
+✔ plain and styled catalogue text share the same search and colour key (1.675391ms)
+✔ catalogue search includes a product's category without sacrificing existing matches (0.449696ms)
+✔ category slugs are compact, stable and URL safe (1.16279ms)
+✔ managed-category migration retains the legacy category values (5.976706ms)
+✔ category delivery estimates are optional and appear on product pages only when set (2.183247ms)
+✔ checkout requires an account before it accepts delivery data (14.532966ms)
+✔ passwords are validated and can only be checked through their salted hash (288.063404ms)
+✔ saved delivery addresses keep the same server-side validation as checkout (1.215159ms)
+✔ Hostinger build avoids TypeScript config transpilation and Turbopack native bindings (62.290788ms)
+✔ JSON responses are parsed safely (5.354197ms)
+✔ empty and non-JSON server failures do not throw (1.331524ms)
+✔ normalizes a clear base colour without rewriting its description (5.969112ms)
+✔ only restores a local shop URL (0.230738ms)
+✔ available size matching excludes inactive and sold-out variants (0.184909ms)
+✔ inventory release uses MySQL scalar GREATEST instead of aggregate MAX (150.217548ms)
+✔ checkout notes are optional, persisted for admins, and scrubbed from abandoned checkouts (23.766803ms)
+✔ checkout dismissal releases a pending reservation without treating a retry failure as cancellation (41.206843ms)
+✔ payment webhooks bind captured amount and currency before inventory finalization (11.418362ms)
+✔ Razorpay receives an order number and item summary without exposing customer details (4.472071ms)
+✔ only a full, matching Razorpay refund can close an order or restore stock (3.072244ms)
+✔ a captured payment is only shown as successful when it can enter fulfilment (1.494008ms)
+✔ unpaid checkouts are not customer orders and are scrubbed before short retention (1.159074ms)
+✔ refund completion and requested restock share one once-only transaction (1.114477ms)
+✔ retention rechecks payment state and eligible status in the delete statement (0.962448ms)
+✔ customer catalog stock excludes open checkout holds while admin stock stays physical (3.518547ms)
+✔ rate limiting blocks requests after the configured attempt count (1.217512ms)
+✔ the first forwarded address is used (1.964287ms)
+✔ Hostinger media and static thumbnails use small responsive candidates (18.831711ms)
+✔ HMAC generation and constant-time comparison match known SHA-256 output (25.488365ms)
+✔ cross-site writes are rejected while same-origin writes are allowed (4.751882ms)
+✔ the customer storefront never exposes an admin navigation link (4.680185ms)
+✔ post-login redirects stay on this site (0.661005ms)
+✔ shipping adds ₹50 once and rounds the complete cart up to a destination band (2.03274ms)
+✔ Mumbai PIN codes use the local band even when the state is Maharashtra (0.249365ms)
+✔ missing packed weight is reported separately from a courier quote (0.258549ms)
+✔ unserviceable destinations and weights above the configured maximum require a manual quote (0.214944ms)
+✔ a simple one-price-per-zone setup includes packing once and safely quotes above 5 kg (0.239951ms)
+✔ international delivery stays a manual quote before payment (0.335595ms)
+✔ large product photos get several compression attempts and a safe upload response (37.4505ms)
+✔ captured paid orders can be marked shipped before tracking is available (11.59017ms)
+✔ home categories link to the existing category-filtered shop (5.109912ms)
+✔ shipping copy allows one to two weeks and says orders may take longer (8.695974ms)
+✔ policy contact details and return-shipping terms stay hidden until configured (5.897567ms)
+✔ admin can choose homepage categories and mark products as no-size (7.540369ms)
+✔ product slugs turn styled Unicode letters into readable links (10.155226ms)
+✔ price bands come from the real catalogue range and cover every price exactly once (80.067955ms)
+✔ price bands are empty when there is no real range to split (5.605998ms)
+✔ order numbers accept spaces, hyphens and lower case (0.868437ms)
+✔ order number problems are specific (0.336026ms)
+✔ email, password and code checks give plain messages (1.657455ms)
+✔ product descriptions split labelled sections and keep plain text whole (1.460268ms)
+✔ Indian PIN validation rejects zero-prefixed and malformed values (1.82703ms)
+✔ international destinations and complete Indian state options are available (0.500894ms)
+✔ product slugs are normalized and legacy draft slugs are upgraded (0.349736ms)
+ℹ tests 91
+ℹ suites 0
+ℹ pass 91
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9623.822425
+✖ 23 problems (0 errors, 23 warnings)
+```
