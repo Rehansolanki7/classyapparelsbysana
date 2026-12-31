@@ -16,7 +16,7 @@ import BagLines from "../components/bag-lines";
 import { addBagQuantity, bagForCatalog, type BagItem, readStoredBag, writeStoredBag } from "../../lib/bag-storage";
 import { inPriceBand, priceBands } from "../../lib/price-bands";
 import { matchesCatalogQuery } from "../../lib/catalog-search";
-import { normalizeBaseColour } from "../../lib/mobile-shop";
+import { normalizeBaseColour, shopColourFilter, shopProductHref } from "../../lib/mobile-shop";
 
 function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
@@ -28,7 +28,6 @@ export default function ShopClient({ products, categories, settings, initialBagO
   const params = useSearchParams();
   const categorySlug = params.get("category");
   const category = categorySlug && categories.some((item) => item.slug === categorySlug) ? categorySlug : "all";
-  const colour = params.get("colour") || "all";
   const availability = params.get("availability") || "all";
   const priceBand = params.get("price") || "all";
   const urlQuery = (params.get("q") || "").slice(0, 100);
@@ -46,6 +45,7 @@ export default function ShopClient({ products, categories, settings, initialBagO
   const bagDialogRef = useOverlayDialog<HTMLElement>(bagOpen, closeBag);
   // Colours are typed in by hand ("BLACK", "Black", "black"), so list and match them ignoring case and Unicode styling.
   const colours = useMemo(() => [...new Set(products.map((product) => normalizeBaseColour(product.color)).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [products]);
+  const colour = shopColourFilter(params.get("colour"), colours);
   // Price options come from the real catalogue range, so the dropdown always matches what is on sale.
   const bands = useMemo(() => priceBands(products.map((product) => product.price)), [products]);
   const availableCategories = useMemo(() => categories.filter((category) => products.some((product) => product.categoryId === category.id)), [categories, products]);
@@ -90,7 +90,7 @@ export default function ShopClient({ products, categories, settings, initialBagO
     if (availability !== "all") params.set("availability", availability);
     if (priceBand !== "all") params.set("price", priceBand);
     const returnTo = `/shop${params.size ? `?${params.toString()}` : ""}`;
-    return `/products/${slug}?returnTo=${encodeURIComponent(returnTo)}`;
+    return shopProductHref(slug, returnTo);
   }
   function rememberScroll() {
     try { sessionStorage.setItem("classy-shop-scroll", String(window.scrollY)); }
