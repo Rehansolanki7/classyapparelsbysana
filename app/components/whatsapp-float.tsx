@@ -33,7 +33,10 @@ export default function WhatsAppFloat({ message }: { message?: string } = {}) {
     return () => window.clearTimeout(timer);
   }, []);
 
+  // Pause overlap checks while dragging, then check once at the snapped position.
+  const dragging = offset !== null;
   useEffect(() => {
+    if (dragging) return;
     const checkOverlap = () => {
       const bubble = linkRef.current;
       if (!bubble) return;
@@ -66,7 +69,7 @@ export default function WhatsAppFloat({ message }: { message?: string } = {}) {
       window.removeEventListener("scroll", scheduleCheck);
       window.removeEventListener("resize", scheduleCheck);
     };
-  }, [corner, offset, pathname]);
+  }, [corner, dragging, pathname]);
 
   // Keep the payment experience focused on the secure checkout flow.
   if (pathname === "/checkout" || pathname.startsWith("/checkout/")) return null;
