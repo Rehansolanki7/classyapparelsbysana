@@ -11,7 +11,8 @@ import ShopHeader, { BagIcon } from "../components/shop-header";
 import SizeSelect from "../components/size-select";
 import { useOverlayDialog } from "../components/use-overlay-dialog";
 import { whatsappHref } from "../../lib/whatsapp";
-import { addBagQuantity, type BagItem, readStoredBag, writeStoredBag } from "../../lib/bag-storage";
+import BagLines from "../components/bag-lines";
+import { addBagQuantity, bagForCatalog, type BagItem, readStoredBag, writeStoredBag } from "../../lib/bag-storage";
 import { inPriceBand, priceBands } from "../../lib/price-bands";
 import { matchesCatalogQuery } from "../../lib/catalog-search";
 import { normalizeBaseColour } from "../../lib/mobile-shop";
@@ -109,25 +110,11 @@ export default function ShopClient({ products, categories, settings, initialQuer
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      try {
-        const stored = readStoredBag();
-        if (Array.isArray(stored)) {
-          setBag(stored.slice(0, 10).flatMap((item) => {
-            const product = products.find((candidate) => candidate.id === item.productId);
-            const variant = product?.variants.find((candidate) => candidate.active && candidate.stock > 0 && candidate.size === item.size);
-            if (!product || !variant) return [];
-            return [{ productId: product.id, size: variant.size, quantity: Math.max(1, Math.min(5, variant.stock, Math.floor(Number(item.quantity) || 1))) }];
-          }));
-        }
-      } catch { /* A blocked or corrupt store should not make the shop unusable. */ }
+      setBag(readStoredBag());
       setHydrated(true);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [products]);
-
-  useEffect(() => {
-    if (hydrated) writeStoredBag(bag);
-  }, [bag, hydrated]);
+  }, []);
 
   useEffect(() => {
     if (initialFocusSearch) searchRef.current?.focus();
@@ -138,14 +125,9 @@ export default function ShopClient({ products, categories, settings, initialQuer
     return () => document.body.classList.remove("no-scroll");
   }, [bagOpen]);
 
-  const bagLines = useMemo(() => bag.flatMap((item, index) => {
-    const product = products.find((candidate) => candidate.id === item.productId);
-    const variant = product?.variants.find((candidate) => candidate.size === item.size);
-    return product && variant ? [{ item, product, variant, index }] : [];
-  }), [bag, products]);
-  const bagCount = bagLines.reduce((sum, line) => sum + line.item.quantity, 0);
-  const bagSubtotal = bagLines.reduce((sum, line) => sum + line.product.price * line.item.quantity, 0);
-  const checkoutHref = `/checkout?cart=${encodeURIComponent(JSON.stringify(bag))}`;
+  const { lines, checkoutItems, bagSubtotal } = useMemo(() => bagForCatalog(bag, products), [bag, products]);
+  const bagCount = bag.reduce((sum, item) => sum + item.quantity, 0);
+  const checkoutHref = `/checkout?cart=${encodeURIComponent(JSON.stringify(checkoutItems))}`;
 
   function saveBag(next: BagItem[]) {
     writeStoredBag(next);
@@ -209,7 +191,7 @@ export default function ShopClient({ products, categories, settings, initialQuer
       <button type="button" className={`overlay ${bagOpen ? "show" : ""}`} onClick={closeBag} aria-label="Close bag" tabIndex={bagOpen ? 0 : -1} />
       <aside ref={bagDialogRef} id="shop-bag" className={`side-panel cart-panel shop-cart-panel ${bagOpen ? "open" : ""}`} aria-hidden={!bagOpen} aria-labelledby="shop-bag-title" aria-modal="true" inert={!bagOpen} role="dialog" tabIndex={-1}>
         <div className="panel-header"><span id="shop-bag-title">Your bag · {bagCount}</span><button className="icon-button" onClick={closeBag} aria-label="Close bag">×</button></div>
-        {!bagLines.length ? <div className="empty-cart"><BagIcon /><h2>Your bag is waiting</h2><p>Choose a size and add a piece from the Sana edit.</p><button className="button button-dark" onClick={closeBag}>Continue shopping</button></div> : <div className="cart-content"><div className="shop-bag-items">{bagLines.map(({ item, product, index }) => <div className="shop-bag-item" key={`${item.productId}-${item.size}`}><img src={product.images[0]} alt="" loading="lazy" decoding="async" /><div><strong>{product.name}</strong><span>Size {item.size}</span><small>{money(product.price * item.quantity)}</small><div className="quantity-control"><button onClick={() => changeQuantity(index, item.quantity - 1)} aria-label="Decrease quantity">−</button><span>{item.quantity}</span><button onClick={() => changeQuantity(index, item.quantity + 1)} aria-label="Increase quantity">+</button></div></div><button className="bag-remove" onClick={() => changeQuantity(index, 0)} aria-label={`Remove ${product.name}`}>×</button></div>)}</div><div className="cart-summary"><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></div><a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <span>→</span></a><p className="secure-line">Protected checkout · UPI · Cards</p></div>}
+        {!bag.length ? <div className="empty-cart"><BagIcon /><h2>Your bag is waiting</h2><p>Choose a size and add a piece from the Sana edit.</p><button className="button button-dark" onClick={closeBag}>Continue shopping</button></div> : <div className="cart-content"><BagLines lines={lines} changeQuantity={changeQuantity} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} /><div className="cart-summary"><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></div>{checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <span>→</span></a>}<p className="secure-line">Protected checkout · UPI · Cards</p></div>}
       </aside>
     </main>
   );

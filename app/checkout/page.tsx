@@ -7,6 +7,7 @@ import { getStorefrontProducts } from "../../lib/catalog";
 import { currentUser } from "../../lib/auth";
 import Link from "next/link";
 import BrandLogo from "../components/brand-logo";
+import { ORDER_NUMBER_PATTERN } from "../../lib/order-number";
 
 export const dynamic = "force-dynamic";
 
@@ -88,18 +89,29 @@ export default async function CheckoutPage({
   }
 
   const initialCustomer = user && !user.adminAuthenticated ? { name: user.name, email: user.email } : undefined;
-  if (params.pending && initialCustomer && /^CAS[0-9]{10,16}$/i.test(params.pending)) {
-    const [order] = await getDb().select({ status: orders.status, payment: orders.paymentStatus })
-      .from(orders).where(and(eq(orders.email, initialCustomer.email), eq(orders.orderNumber, params.pending))).limit(1);
+  const pending = typeof params.pending === "string" && ORDER_NUMBER_PATTERN.test(params.pending.toUpperCase())
+    ? params.pending.toUpperCase() : undefined;
+  if (pending && initialCustomer) {
+    let order;
+    try {
+      [order] = await getDb().select({ status: orders.status, payment: orders.paymentStatus })
+        .from(orders).where(and(eq(orders.email, initialCustomer.email), eq(orders.orderNumber, pending))).limit(1);
+    } catch {
+      return <main className="checkout-shell checkout-success">
+        <h1>We couldn’t check your order yet.</h1>
+        <p>Please check the status of {pending} before trying to pay again.</p>
+        <Link className="button button-dark" href={`/track-order?order=${pending}`}>Track order</Link>
+      </main>;
+    }
     if (order) {
       const pendingOrderStatus = order.status === "refund_pending" || order.status === "refunded" ? "refund"
         : order.payment === "captured" ? "confirmed" : "pending";
       return <CheckoutClient products={[]} initialItems={[]} initialCustomer={initialCustomer} savedAddresses={savedAddresses}
-        pendingOrderNumber={params.pending.toUpperCase()} pendingOrderStatus={pendingOrderStatus} />;
+        pendingOrderNumber={pending} pendingOrderStatus={pendingOrderStatus} />;
     }
   }
 
-  if (!selections.length) {
+  if (!selections.length && (!pending || initialCustomer)) {
     return <main className="checkout-shell checkout-success checkout-empty">
       <BrandLogo variant="stacked" className="checkout-success-brand" priority />
       <p className="kicker">Your bag</p>
@@ -111,6 +123,7 @@ export default async function CheckoutPage({
 
   if (!initialCustomer) {
     const query = new URLSearchParams();
+    if (pending) query.set("pending", pending);
     if (params.cart) query.set("cart", params.cart);
     if (params.product) query.set("product", params.product);
     if (params.size) query.set("size", params.size);
@@ -119,7 +132,7 @@ export default async function CheckoutPage({
     return <main className="checkout-shell checkout-success">
       <BrandLogo variant="stacked" className="checkout-success-brand" priority />
       <p className="kicker">Secure checkout</p>
-      <h1>Sign in before adding a delivery address.</h1>
+      <h1>{pending ? "Sign in to check your order." : "Sign in before adding a delivery address."}</h1>
       <p>Create an account if you are new. This keeps your address, order history and payment confirmation safely linked to you.</p>
       <div className="checkout-success-actions">
         <Link className="button button-dark" href={`/login?return_to=${encodeURIComponent(returnTo)}`}>Sign in</Link>

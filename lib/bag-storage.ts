@@ -40,10 +40,11 @@ export function readStoredBag(): BagItem[] {
 export function writeStoredBag(items: BagItem[]): boolean {
   const serialized = JSON.stringify(items.slice(0, BAG_LIMIT));
   let wrote = false;
-  try { window.localStorage.setItem(BAG_KEY, serialized); wrote = true; } catch { /* Cookie backup remains available. */ }
+  try { window.localStorage.setItem(BAG_KEY, serialized); wrote = window.localStorage.getItem(BAG_KEY) === serialized; } catch { /* Cookie backup remains available. */ }
   try {
-    document.cookie = `${BAG_COOKIE}=${encodeURIComponent(serialized)}; path=/; max-age=2592000; samesite=lax`;
-    wrote = true;
+    const pair = `${BAG_COOKIE}=${encodeURIComponent(serialized)}`;
+    document.cookie = `${pair}; path=/; max-age=2592000; samesite=lax`;
+    wrote ||= document.cookie.split("; ").includes(pair);
   } catch { /* Payment confirmation must not depend on optional browser storage. */ }
   return wrote;
 }
@@ -55,8 +56,10 @@ export function addBagQuantity(items: BagItem[], addition: BagItem, stock = 5): 
   const quantity = Math.min(5, Math.max(0, Math.floor(stock)), current + Math.max(0, Math.floor(addition.quantity)));
   const added = Math.max(0, quantity - current);
   if (added <= 0) return { items, added: 0, reason: "quantity-limit" };
-  if (index < 0) return { items: [...items, { ...addition, quantity }], added };
-  return { items: items.map((item, itemIndex) => itemIndex === index ? { ...item, quantity } : item), added, ...(added < addition.quantity ? { reason: "quantity-limit" as const } : {}) };
+  const next = index < 0
+    ? [...items, { ...addition, quantity }]
+    : items.map((item, itemIndex) => itemIndex === index ? { ...item, quantity } : item);
+  return { items: next, added, ...(added < addition.quantity ? { reason: "quantity-limit" as const } : {}) };
 }
 
 export function removePurchasedBagItems(bag: BagItem[], purchased: BagItem[]): BagItem[] {
@@ -71,4 +74,18 @@ export function removePurchasedBagItems(bag: BagItem[], purchased: BagItem[]): B
     remaining.set(key, (remaining.get(key) ?? 0) - remove);
     return item.quantity > remove ? [{ ...item, quantity: item.quantity - remove }] : [];
   });
+}
+
+// Stock can change temporarily while another checkout holds a piece.
+// Never overwrite the saved bag with this snapshot of what can be purchased.
+export function bagForCatalog<T extends { id: string; price: number; variants: { size: string; active: boolean; stock: number }[] }>(bag: BagItem[], products: T[]) {
+  const lines = bag.map((item) => {
+    const product = products.find((candidate) => candidate.id === item.productId);
+    const variant = product?.variants.find((candidate) => candidate.active && candidate.size === item.size);
+    const stock = Math.max(0, variant?.stock ?? 0);
+    return { item, product, stock, quantity: Math.min(item.quantity, stock) };
+  });
+  const checkoutItems = lines.flatMap(({ item, quantity }) => quantity > 0 ? [{ ...item, quantity }] : []);
+  const bagSubtotal = lines.reduce((sum, line) => sum + (line.product?.price ?? 0) * line.quantity, 0);
+  return { lines, checkoutItems, bagSubtotal };
 }
