@@ -58,7 +58,15 @@ export async function runRetentionCleanup(): Promise<CleanupSummary> {
       // Older pending records may pre-date the usual expiry job. Release any
       // reservation before deleting them so cleanup cannot strand stock.
       await cancelPendingOrderAndRelease(order.id, false, true);
-      const deleted = await db.delete(orders).where(and(eq(orders.id, order.id), eq(orders.legalHold, false)));
+      // Selection is only a candidate list. Recheck payment state and every
+      // eligible unpaid status in the DELETE itself so a late capture between
+      // selection/cancellation and deletion cannot erase a paid order.
+      const deleted = await db.delete(orders).where(and(
+        eq(orders.id, order.id),
+        eq(orders.legalHold, false),
+        ne(orders.paymentStatus, "captured"),
+        or(eq(orders.status, "pending_payment"), eq(orders.status, "payment_failed"), eq(orders.status, "cancelled")),
+      ));
       if (Number(deleted[0]?.affectedRows ?? 0)) { summary.checkoutRecords += 1; await audit("checkout_cleanup", "order", order.id, "completed"); }
     }
   } catch (error) { summary.failures += 1; await audit("checkout_cleanup", "order", "batch", "failed", errorCode(error)); }

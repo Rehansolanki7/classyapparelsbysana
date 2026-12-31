@@ -11,7 +11,7 @@ import ShopHeader, { BagIcon } from "../components/shop-header";
 import SizeSelect from "../components/size-select";
 import { useOverlayDialog } from "../components/use-overlay-dialog";
 import { whatsappHref } from "../../lib/whatsapp";
-import { BAG_KEY, type BagItem, readStoredBag, writeStoredBag } from "../../lib/bag-storage";
+import { addBagQuantity, type BagItem, readStoredBag, writeStoredBag } from "../../lib/bag-storage";
 import { inPriceBand, priceBands } from "../../lib/price-bands";
 import { matchesCatalogQuery, normalizeCatalogText } from "../../lib/catalog-search";
 
@@ -90,16 +90,14 @@ export default function ShopClient({ products, categories, settings, initialQuer
             return [{ productId: product.id, size: variant.size, quantity: Math.max(1, Math.min(5, variant.stock, Math.floor(Number(item.quantity) || 1))) }];
           }));
         }
-      } catch {
-        window.localStorage.removeItem(BAG_KEY);
-      }
+      } catch { /* A blocked or corrupt store should not make the shop unusable. */ }
       setHydrated(true);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [products]);
 
   useEffect(() => {
-    if (hydrated) window.localStorage.setItem(BAG_KEY, JSON.stringify(bag));
+    if (hydrated) writeStoredBag(bag);
   }, [bag, hydrated]);
 
   useEffect(() => {
@@ -132,11 +130,12 @@ export default function ShopClient({ products, categories, settings, initialQuer
       setNoticeId(product.id);
       return;
     }
-    const index = bag.findIndex((item) => item.productId === product.id && item.size === size);
-    const next = index < 0 ? [...bag, { productId: product.id, size, quantity: 1 }] : bag.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: Math.min(item.quantity + 1, variant.stock, 5) } : item);
+    const result = addBagQuantity(bag, { productId: product.id, size, quantity: 1 }, variant.stock);
+    if (!result.added) { setNoticeId(`${product.id}:${result.reason ?? "limit"}`); return; }
+    const next = result.items;
     saveBag(next);
     setBag(next);
-    setNoticeId("");
+    setNoticeId(result.reason === "quantity-limit" ? `${product.id}:quantity-limit` : "");
     setBagOpen(true);
   }
 
@@ -169,7 +168,7 @@ export default function ShopClient({ products, categories, settings, initialQuer
         const stock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0);
         const sizes = product.variants.filter((variant) => variant.active && variant.stock > 0);
         const canBuy = product.hasSizes ? sizes.length > 0 : product.variants.some((variant) => variant.active && variant.stock > 0);
-        return <article className="shop-card" key={product.id}><Link href={`/products/${product.slug}`} className="shop-card-image" tabIndex={-1} aria-hidden="true"><img src={product.images[0]} alt={product.name} loading="lazy" decoding="async" />{stock <= 3 && <span>{stock === 0 ? "Sold out" : `Only ${stock} left`}</span>}</Link><div><p>{[product.category, product.color].filter(Boolean).join(" · ") || "Sana edit"}</p><h2><Link href={`/products/${product.slug}`}>{product.name}</Link></h2><div className="shop-price"><strong>{money(product.price)}</strong>{product.compareAt > product.price && <del>{money(product.compareAt)}</del>}</div><p className="card-sizes">{product.hasSizes ? (sizes.map((variant) => variant.size).join(" · ") || "Restocking soon") : "Free-size · no size needed"}</p><div className="shop-quick-add">{product.hasSizes ? <label><span className="sr-only">Choose size for {product.name}</span><SizeSelect value={selectedSizes[product.id] ?? ""} options={sizes} onChange={(size) => { setSelectedSizes((current) => ({ ...current, [product.id]: size })); setNoticeId(""); }} label={`Choose size for ${product.name}`} disabled={!sizes.length || !hydrated} /></label> : <span className="no-size-quick-add">No size needed</span>}<button onClick={() => addToBag(product)} disabled={!canBuy || !hydrated}>Add to bag<span className="sr-only">: {product.name}</span></button></div>{noticeId === product.id && <p className="quick-add-notice" role="alert">{product.hasSizes ? "Choose a size first." : "This piece is sold out."}</p>}</div></article>;
+        return <article className="shop-card" key={product.id}><Link href={`/products/${product.slug}`} className="shop-card-image" tabIndex={-1} aria-hidden="true"><img src={product.images[0]} alt={product.name} loading="lazy" decoding="async" />{stock <= 3 && <span>{stock === 0 ? "Sold out" : `Only ${stock} left`}</span>}</Link><div><p>{[product.category, product.color].filter(Boolean).join(" · ") || "Sana edit"}</p><h2><Link href={`/products/${product.slug}`}>{product.name}</Link></h2><div className="shop-price"><strong>{money(product.price)}</strong>{product.compareAt > product.price && <del>{money(product.compareAt)}</del>}</div><p className="card-sizes">{product.hasSizes ? (sizes.map((variant) => variant.size).join(" · ") || "Restocking soon") : "Free-size · no size needed"}</p><div className="shop-quick-add">{product.hasSizes ? <label><span className="sr-only">Choose size for {product.name}</span><SizeSelect value={selectedSizes[product.id] ?? ""} options={sizes} onChange={(size) => { setSelectedSizes((current) => ({ ...current, [product.id]: size })); setNoticeId(""); }} label={`Choose size for ${product.name}`} disabled={!sizes.length || !hydrated} /></label> : <span className="no-size-quick-add">No size needed</span>}<button onClick={() => addToBag(product)} disabled={!canBuy || !hydrated}>Add to bag<span className="sr-only">: {product.name}</span></button></div>{noticeId === product.id && <p className="quick-add-notice" role="alert">{product.hasSizes ? "Choose a size first." : "This piece is sold out."}</p>}{noticeId === `${product.id}:bag-full` && <p className="quick-add-notice" role="alert">Your bag is full (10 different pieces). Remove a piece before adding another.</p>}{noticeId === `${product.id}:quantity-limit` && <p className="quick-add-notice" role="status">You already have the maximum available quantity of this size in your bag.</p>}</div></article>;
       })}</section> : <div className="shop-empty"><h2>{selectedCategory && !query.trim() && colour === "all" && availability === "all" && priceBand === "all" ? `No pieces in ${selectedCategory.name} yet.` : "No pieces match those filters."}</h2><button className="text-link" onClick={clearFilters}>Clear all filters</button></div>}
       <section className="shop-help"><div><p className="kicker">Not sure about fit?</p><h2>Sana can help you choose.</h2></div><p>Send your usual size or measurements on WhatsApp. We’ll compare them with the garment before you order.</p><a className="button button-dark" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Ask on WhatsApp</a></section>
       <footer className="shop-footer"><span>© 2026 Classy Apparels by Sana</span><div><Link href="/account">My orders</Link><Link href="/track-order">Track order</Link><Link href="/policies">Shipping · Exchanges · Privacy</Link></div></footer>

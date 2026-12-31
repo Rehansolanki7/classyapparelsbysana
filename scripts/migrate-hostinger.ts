@@ -53,8 +53,22 @@ async function main() {
       await connection.execute("INSERT INTO _classy_migrations (version) VALUES (?)", [version]);
       console.log(`Applied database migration ${version}.`);
     }
-    await seed(connection);
-    console.log("Starter catalogue is ready.");
+    // Production rebuilds must never restore a curated or removed gallery.
+    if (process.env.SEED_DEMO_CATALOG === "true") {
+      const [rows] = await connection.query("SELECT 1 FROM products LIMIT 1");
+      const [seeded] = await connection.query("SELECT 1 FROM _classy_migrations WHERE version = 'demo_catalog_v1'");
+      if (!(rows as unknown[]).length && !(seeded as unknown[]).length) {
+        await connection.beginTransaction();
+        try {
+          await seed(connection);
+          await connection.query("INSERT INTO _classy_migrations (version) VALUES ('demo_catalog_v1')");
+          await connection.commit();
+        } catch (error) {
+          await connection.rollback();
+          throw error;
+        }
+      }
+    }
   } finally {
     try { await connection.query("SELECT RELEASE_LOCK('_classy_apparels_migrations')"); } catch { /* Connection teardown releases the lock too. */ }
     await connection.end();

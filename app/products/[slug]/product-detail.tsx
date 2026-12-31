@@ -8,7 +8,7 @@ import { readJsonResponse } from "../../../lib/http";
 import WhatsAppFloat from "../../components/whatsapp-float";
 import ShopHeader from "../../components/shop-header";
 import { whatsappHref } from "../../../lib/whatsapp";
-import { BAG_LIMIT, type BagItem, readStoredBag, writeStoredBag } from "../../../lib/bag-storage";
+import { addBagQuantity, type BagItem, readStoredBag, writeStoredBag } from "../../../lib/bag-storage";
 import { describeSections } from "../../../lib/product-description";
 
 function money(value: number) {
@@ -77,17 +77,14 @@ export default function ProductDetail({ product }: { product: CatalogProduct }) 
     if (!variant) return;
     let stored: BagItem[] = [];
     try { stored = readStoredBag(); } catch { stored = []; }
-    const index = stored.findIndex((item) => item.productId === product.id && item.size === variant.size);
-    if (index < 0 && stored.length >= BAG_LIMIT) {
-      setBagNotice(`Your bag is full (${BAG_LIMIT} different pieces). Open the bag to check out.`);
+    const result = addBagQuantity(stored, { productId: product.id, size: variant.size, quantity }, variant.stock);
+    if (!result.added) {
+      setBagNotice(result.reason === "bag-full" ? "Your bag is full (10 different pieces). Remove a piece before adding another." : "You already have the maximum available quantity of this size in your bag.");
       return;
     }
-    const next = index < 0
-      ? [...stored, { productId: product.id, size: variant.size, quantity: Math.min(quantity, variant.stock, 5) }]
-      : stored.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: Math.min(item.quantity + quantity, variant.stock, 5) } : item);
-    writeStoredBag(next);
-    setBagCount(next.reduce((sum, item) => sum + item.quantity, 0));
-    setBagNotice(`Added to your bag${product.hasSizes ? ` in size ${variant.size}` : ""}.`);
+    writeStoredBag(result.items);
+    setBagCount(result.items.reduce((sum, item) => sum + item.quantity, 0));
+    setBagNotice(`Added ${result.added} to your bag${product.hasSizes ? ` in size ${variant.size}` : ""}.${result.reason === "quantity-limit" ? " The maximum available quantity is already in your bag." : ""}`);
   }
 
   // The disabled-looking buy button stays focusable; pressing it sends keyboard and screen reader users to the sizes.

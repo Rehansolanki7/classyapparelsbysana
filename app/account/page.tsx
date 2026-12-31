@@ -7,10 +7,11 @@ import { addresses, orderItems, orders, users } from "../../db/schema";
 import { currentUser } from "../../lib/auth";
 import AccountCenter, { type SavedAddress } from "./account-center";
 import BrandLogo from "../components/brand-logo";
+import { formatPaise } from "../../lib/money";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "My orders", description: "View your Classy Apparels order history and delivery updates.", robots: { index: false, follow: false } };
-const money = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
+const money = formatPaise;
 const date = (value: string) => new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" }).format(new Date(value));
 const statusLabel = (status: string) => ({ pending_payment: "Payment pending", paid: "Order confirmed", processing: "Being prepared", shipped: "On the way", delivered: "Delivered", cancelled: "Cancelled", payment_failed: "Payment failed", refund_pending: "Refund requested", refunded: "Refunded" }[status] ?? status);
 

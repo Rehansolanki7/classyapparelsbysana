@@ -10,16 +10,8 @@ import WhatsAppFloat from "./components/whatsapp-float";
 import BrandLogo from "./components/brand-logo";
 import { useOverlayDialog } from "./components/use-overlay-dialog";
 import { WHATSAPP_COMMUNITY_URL, whatsappHref } from "../lib/whatsapp";
+import { addBagQuantity, type BagItem, readStoredBag, writeStoredBag } from "../lib/bag-storage";
 
-type BagItem = { productId: string; size: string; quantity: number };
-const BAG_KEY = "classy-apparels-bag-v1";
-const BAG_COOKIE = "classy_apparels_bag";
-
-function storedBag(): BagItem[] {
-  const local = window.localStorage.getItem(BAG_KEY);
-  const cookie = document.cookie.split("; ").find((item) => item.startsWith(`${BAG_COOKIE}=`))?.slice(BAG_COOKIE.length + 1);
-  return JSON.parse(local || (cookie ? decodeURIComponent(cookie) : "[]")) as BagItem[];
-}
 
 const sizeRows = [
   ["S", "36", "32", "40"],
@@ -135,7 +127,7 @@ export default function Storefront({ product, products, categories, settings, ac
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const stored = storedBag();
+        const stored = readStoredBag();
         if (Array.isArray(stored)) {
           setBag(stored.slice(0, 10).flatMap((item) => {
             const bagProduct = products.find((candidate) => candidate.id === item.productId);
@@ -144,16 +136,14 @@ export default function Storefront({ product, products, categories, settings, ac
             return [{ productId: bagProduct.id, size: variant.size, quantity: Math.max(1, Math.min(5, variant.stock, Math.floor(Number(item.quantity) || 1))) }];
           }));
         }
-      } catch {
-        window.localStorage.removeItem(BAG_KEY);
-      }
+      } catch { /* Optional browser storage must not break the storefront. */ }
       setHydrated(true);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [products]);
 
   useEffect(() => {
-    if (hydrated) window.localStorage.setItem(BAG_KEY, JSON.stringify(bag));
+    if (hydrated) writeStoredBag(bag);
   }, [bag, hydrated]);
 
   const bagLines = useMemo(() => bag.flatMap((item, index) => {
@@ -184,10 +174,7 @@ export default function Storefront({ product, products, categories, settings, ac
   const wholesaleMessage = "Hi Sana, I’m interested in placing a wholesale or bulk order. Please share your wholesale prices, minimum order quantity, available styles and delivery details.";
 
   function saveBag(next: BagItem[]) {
-    const serialized = JSON.stringify(next.slice(0, 10));
-    try { window.localStorage.setItem(BAG_KEY, serialized); } catch { /* Cookie backup remains available. */ }
-    // eslint-disable-next-line react-hooks/immutability -- document.cookie is the navigation-safe cart fallback.
-    document.cookie = `${BAG_COOKIE}=${encodeURIComponent(serialized)}; path=/; max-age=2592000; samesite=lax`;
+    writeStoredBag(next);
     return next;
   }
 
@@ -201,11 +188,14 @@ export default function Storefront({ product, products, categories, settings, ac
       setNotice("This piece is currently sold out.");
       return;
     }
-    const index = bag.findIndex((item) => item.productId === product.id && item.size === cartSize);
-    const next = index < 0 ? [...bag, { productId: product.id, size: cartSize, quantity: 1 }] : bag.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: Math.min(item.quantity + 1, selectedStock, 5) } : item);
-    saveBag(next);
-    setBag(next);
-    setNotice("");
+    const result = addBagQuantity(bag, { productId: product.id, size: cartSize, quantity: 1 }, selectedStock);
+    if (!result.added) {
+      setNotice(result.reason === "bag-full" ? "Your bag is full (10 different pieces). Remove a piece before adding another." : "You already have the maximum available quantity of this size in your bag.");
+      return;
+    }
+    saveBag(result.items);
+    setBag(result.items);
+    setNotice(result.reason === "quantity-limit" ? "You already have the maximum available quantity of this size in your bag." : "");
     setCartOpen(true);
   }
 

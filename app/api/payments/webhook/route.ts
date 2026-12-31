@@ -1,8 +1,8 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { after } from "next/server";
 import { getDb } from "../../../../db";
 import { orders } from "../../../../db/schema";
-import { finalizeCapturedOrder, markPaymentAttemptFailed, restoreOrderStockOnce } from "../../../../lib/orders";
+import { completeRefundOnce, finalizeCapturedOrder, markPaymentAttemptFailed } from "../../../../lib/orders";
 import { sendPaidOrderNotifications } from "../../../../lib/order-notifications";
 import { constantTimeEqual, hmacSha256Hex } from "../../../../lib/security";
 import { attemptAutomaticRefund } from "../../../../lib/refunds";
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
   const refund = event.payload?.refund?.entity;
   if (refund?.payment_id && refund.id && event.event === "refund.processed") {
     const db = getDb();
-    const [order] = await db.select({ id: orders.id, totalPaise: orders.totalPaise, paymentStatus: orders.paymentStatus, refundId: orders.refundId, restockRequested: orders.restockRequested }).from(orders).where(eq(orders.razorpayPaymentId, refund.payment_id)).limit(1);
+    const [order] = await db.select({ id: orders.id, totalPaise: orders.totalPaise, refundId: orders.refundId }).from(orders).where(eq(orders.razorpayPaymentId, refund.payment_id)).limit(1);
     if (!order) return Response.json({ ok: true });
     // A partial or mismatched refund cannot turn a full order into refunded.
     // The webhook is signed, but its financial amount still has to match our
@@ -48,17 +48,7 @@ export async function POST(request: Request) {
       await recordEvent({ severity: "warning", eventType: "payment.refund_id_mismatch", entityType: "order", entityId: order.id });
       return Response.json({ ok: true });
     }
-    if (order.paymentStatus === "refunded") return Response.json({ ok: true });
-    await db
-      .update(orders)
-      .set({
-        status: "refunded",
-        paymentStatus: "refunded",
-        refundId: refund.id,
-        updatedAt: sql`CURRENT_TIMESTAMP`,
-      })
-      .where(eq(orders.id, order.id));
-    if (order.restockRequested) await restoreOrderStockOnce(order.id);
+    await completeRefundOnce(order.id, refund.id);
     return Response.json({ ok: true });
   }
 
