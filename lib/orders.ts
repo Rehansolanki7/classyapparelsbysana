@@ -229,6 +229,23 @@ export async function restoreOrderStockOnce(orderId: string) {
   });
 }
 
+/** A delayed gateway acknowledgement must not reopen a completed refund. */
+export async function recordPendingRefund(orderId: string, refundId: string) {
+  const db = getDb();
+  await db.update(orders).set({ refundId, updatedAt: sql`CURRENT_TIMESTAMP` }).where(and(
+    eq(orders.id, orderId),
+    eq(orders.status, "refund_pending"),
+    eq(orders.paymentStatus, "captured"),
+    or(isNull(orders.refundId), eq(orders.refundId, refundId)),
+  ));
+  const [current] = await db.select({
+    status: orders.status, payment: orders.paymentStatus, refundId: orders.refundId,
+  }).from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!current || current.refundId !== refundId) return "failed";
+  if (current.payment === "refunded") return "processed";
+  return current.status === "refund_pending" && current.payment === "captured" ? "pending" : "failed";
+}
+
 /** Completes the financial state and any requested stock return as one atomic write. */
 export async function completeRefundOnce(orderId: string, refundId: string, restockRequested?: boolean) {
   const db = getDb();

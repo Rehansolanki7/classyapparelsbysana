@@ -5,7 +5,7 @@ import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
 import { getAdminOrdersPage } from "../../../../lib/admin-order-data";
 import { parseAdminOrderLimit } from "../../../../lib/admin-order-filters";
 import { sendPaidOrderNotifications } from "../../../../lib/order-notifications";
-import { cancelPendingOrderAndRelease, completeRefundOnce, finalizeCapturedOrder } from "../../../../lib/orders";
+import { cancelPendingOrderAndRelease, completeRefundOnce, finalizeCapturedOrder, recordPendingRefund } from "../../../../lib/orders";
 import { recordEvent } from "../../../../lib/logging";
 import { currentUser } from "../../../../lib/auth";
 
@@ -191,10 +191,11 @@ export async function POST(request: Request) {
 
   const refund = await response.json() as { id?: string; status?: string };
   if (!refund.id) return Response.json({ error: "Razorpay returned an incomplete refund response." }, { status: 502 });
-  const complete = refund.status === "processed";
-  if (complete) await completeRefundOnce(order.id, refund.id, order.status === "refund_pending" ? order.restockRequested : Boolean(payload.restock));
-  else await db.update(orders).set({ status: "refund_pending", paymentStatus: "captured", refundId: refund.id, refundReason: reason, updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(orders.id, order.id));
-  // A pending Razorpay refund is not final. The signed refund.processed
-  // webhook restores stock once the full refund is confirmed.
-  return Response.json({ ok: true, status: complete ? "refunded" : "refund_pending" });
+  const outcome = refund.status === "processed"
+    ? (await completeRefundOnce(order.id, refund.id, order.status === "refund_pending" ? order.restockRequested : Boolean(payload.restock)) ? "processed" : "failed")
+    : await recordPendingRefund(order.id, refund.id);
+  if (outcome === "failed") {
+    return Response.json({ error: "Refund state changed. Refresh this order before retrying." }, { status: 409 });
+  }
+  return Response.json({ ok: true, status: outcome === "processed" ? "refunded" : "refund_pending" });
 }
