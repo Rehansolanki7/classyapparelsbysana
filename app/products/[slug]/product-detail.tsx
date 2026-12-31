@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useOverlayDialog } from "../../components/use-overlay-dialog";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { photo } from "../../../lib/photo";
 import { useRouter } from "next/navigation";
@@ -32,6 +33,12 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
   const [bagNotice, setBagNotice] = useState("");
   const [bagCount, setBagCount] = useState(0);
   const sizeGroupRef = useRef<HTMLDivElement>(null);
+  const mainActionRef = useRef<HTMLDivElement>(null);
+  const [stickyAction, setStickyAction] = useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const closeZoom = useCallback(() => setZoomOpen(false), []);
+  const zoomRef = useOverlayDialog<HTMLDivElement>(zoomOpen, closeZoom);
+  const [touchStart, setTouchStart] = useState<number | null>(null);
   const availableVariants = product.variants.filter((variant) => variant.active && variant.stock > 0);
   const defaultVariant = product.variants.find((variant) => variant.active) ?? product.variants[0];
   const effectiveSize = product.hasSizes ? size : defaultVariant?.size ?? "";
@@ -47,6 +54,13 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
       try { setBagCount(readStoredBag().reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)); } catch { setBagCount(0); }
     }, 0);
     return () => window.clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    const action = mainActionRef.current;
+    if (!action || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setStickyAction(!entry.isIntersecting), { threshold: 0.1 });
+    observer.observe(action);
+    return () => observer.disconnect();
   }, []);
   useEffect(() => {
     let active = true;
@@ -114,7 +128,7 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
     <main className="product-page">
       <ShopHeader bagCount={bagCount} back={{ href: safeShopReturnTo(returnTo), label: "← Shop" }} helpHref={whatsappHref(`Hi Sana, I have a question about the ${product.name}.`)} />
       <div className="product-page-grid">
-        <section className="product-page-gallery"><div className="product-page-main"><img {...photo(images[image] ?? images[0], "detail")} alt={`${product.name}, view ${image + 1}`} fetchPriority="high" decoding="async" /></div><div className="product-page-thumbs">{images.map((url, index) => <button key={url} className={image === index ? "active" : ""} onClick={() => setImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><img {...photo(url, "thumb")} alt="" loading="lazy" decoding="async" /></button>)}</div></section>
+        <section className="product-page-gallery"><div className="product-page-main" onTouchStart={(event) => setTouchStart(event.touches[0]?.clientX ?? null)} onTouchEnd={(event) => { if (touchStart === null) return; const delta = event.changedTouches[0].clientX - touchStart; if (Math.abs(delta) > 40) setImage((current) => (current + (delta < 0 ? 1 : images.length - 1)) % images.length); setTouchStart(null); }}><button type="button" className="product-zoom-trigger" onClick={() => setZoomOpen(true)} aria-label="Tap to zoom product photo"><img {...photo(images[image] ?? images[0], "detail")} alt={`${product.name}, view ${image + 1}`} fetchPriority="high" decoding="async" /></button><span className="product-image-count" aria-live="polite">{image + 1} / {images.length}</span></div><div className="product-page-thumbs">{images.map((url, index) => <button key={url} className={image === index ? "active" : ""} onClick={() => setImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><img {...photo(url, "thumb")} alt="" loading="lazy" decoding="async" /></button>)}</div></section>
         <section className="product-page-copy">
           <p className="kicker">{product.eyebrow}</p>
           <h1>{product.name}</h1>
@@ -141,7 +155,7 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
           </> : <div className="no-size-choice"><strong>No size needed</strong><span>Free-size / unstitched piece</span></div>}
           {effectiveSize && selectedStock <= 0 && <form className="restock-form" onSubmit={subscribeRestock}><label><span>{product.hasSizes ? "Size sold out" : "Currently sold out"} — email me when it returns</span><input type="email" value={restockEmail} onChange={(event) => setRestockEmail(event.target.value)} placeholder="you@example.com" required disabled={restockBusy} /></label><button type="submit" disabled={restockBusy}>{restockBusy ? "Saving…" : "Notify me"}</button>{restockNotice && <small role="status">{restockNotice}</small>}</form>}
           {canBuy && <div className="product-quantity"><span id="product-quantity-label">Quantity</span><div className="quantity-control" role="group" aria-labelledby="product-quantity-label"><button type="button" onClick={() => setQuantity((current) => Math.max(1, current - 1))} disabled={quantity <= 1} aria-label="Decrease quantity">−</button><span aria-live="polite">{quantity}</span><button type="button" onClick={() => setQuantity((current) => Math.min(maxQuantity, current + 1))} disabled={quantity >= maxQuantity} aria-label="Increase quantity">+</button></div></div>}
-          {canBuy ? <div className="product-actions"><Link className="button button-dark product-buy" href={`/checkout?product=${encodeURIComponent(product.id)}&size=${encodeURIComponent(effectiveSize)}&qty=${quantity}`}>Buy securely · {money(product.price * quantity)}</Link><button type="button" className="button product-add-bag" onClick={addToBag}>Add to bag</button>{bagNotice && <p className="product-bag-notice" role="status">{bagNotice} <Link href="/shop?bag=open">View bag</Link></p>}</div> : <button type="button" className="button button-dark product-buy product-buy-unavailable" aria-disabled="true" aria-describedby={sizingUnclear ? "sizing-clarification" : product.hasSizes && !size ? "size-selection-help" : undefined} onClick={focusSizeChoice}>{product.hasSizes ? (size ? "This size is sold out" : "Choose a size to buy securely") : "This piece is sold out"}</button>}
+          <div ref={mainActionRef}>{canBuy ? <div className="product-actions"><Link className="button button-dark product-buy" href={`/checkout?product=${encodeURIComponent(product.id)}&size=${encodeURIComponent(effectiveSize)}&qty=${quantity}`}>Buy securely · {money(product.price * quantity)}</Link><button type="button" className="button product-add-bag" onClick={addToBag}>Add to bag</button>{bagNotice && <p className="product-bag-notice" role="status">{bagNotice} <Link href="/shop?bag=open">View bag</Link></p>}</div> : <button type="button" className="button button-dark product-buy product-buy-unavailable" aria-disabled="true" aria-describedby={sizingUnclear ? "sizing-clarification" : product.hasSizes && !size ? "size-selection-help" : undefined} onClick={focusSizeChoice}>{product.hasSizes ? (size ? "This size is sold out" : "Choose a size to buy securely") : "This piece is sold out"}</button>}</div>
           {product.hasSizes && !size && <p className="stock-note" id="size-selection-help">Choose your preferred size before checkout.</p>}
           <button type="button" className={`wishlist-button ${saved ? "is-active" : ""}`} onClick={toggleWishlist} disabled={wishlistBusy}>{wishlistBusy ? "Saving…" : saved ? "Saved to wishlist" : "Save to wishlist"}</button>
           {wishlistNotice && <p className="field-notice" role="alert">{wishlistNotice}</p>}
@@ -149,6 +163,8 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
         </section>
       </div>
       <section className="product-page-story"><p className="kicker">Look closer</p><h2>Real photos. Every useful angle.</h2><p>Phone-shot details stay uncropped on a softly balanced canvas, so the colour, length and finishing remain easy to judge.</p></section>
+      {stickyAction && !zoomOpen && <div className="product-sticky-action">{bagNotice && <p role="status">{bagNotice} <Link href="/shop?bag=open">View bag</Link></p>}<span><strong>{money(product.price * quantity)}</strong><small>{product.hasSizes ? (size ? `Size ${size}` : "Choose size") : "Free size"}</small></span>{sizingUnclear ? <a href={whatsappHref(`Hi Sana, could you confirm the fit and pre-order timing for ${product.name}?`)} target="_blank" rel="noreferrer">Ask Sana</a> : <button type="button" onClick={() => { if (product.hasSizes && (!size || !selectedStock)) { sizeGroupRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); sizeGroupRef.current?.querySelector<HTMLButtonElement>("button:not(.sold-out)")?.focus({ preventScroll: true }); return; } addToBag(); }} disabled={!availableVariants.length}>{!availableVariants.length ? "Sold out" : product.hasSizes && (!size || !selectedStock) ? "Choose size" : "Add to bag"}</button>}</div>}
+      {zoomOpen && <div ref={zoomRef} className="product-zoom" role="dialog" aria-modal="true" aria-label={`Zoomed photo of ${product.name}`} onClick={() => setZoomOpen(false)}><button type="button" aria-label="Close zoom" onClick={() => setZoomOpen(false)}>×</button><img src={images[image]} alt={`${product.name}, enlarged view ${image + 1}`} /><span>{image + 1} / {images.length}</span></div>}
       <WhatsAppFloat message={whatsappMessage} />
     </main>
   );
