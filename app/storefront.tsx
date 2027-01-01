@@ -157,7 +157,7 @@ export default function Storefront({ product, products, categories, settings, ac
 
   function saveBag(next: BagItem[]) {
     writeStoredBag(next);
-    return next;
+    setBag(next);
   }
 
   function addToBag() {
@@ -176,21 +176,8 @@ export default function Storefront({ product, products, categories, settings, ac
       return;
     }
     saveBag(result.items);
-    setBag(result.items);
     setNotice(result.reason === "quantity-limit" ? "You already have the maximum available quantity of this size in your bag." : "");
     setCartOpen(true);
-  }
-
-  function changeQuantity(index: number, quantity: number) {
-    const next = bag.flatMap((item, itemIndex) => {
-      if (itemIndex !== index) return [item];
-      if (quantity <= 0) return [];
-      const bagProduct = products.find((candidate) => candidate.id === item.productId);
-      const stock = bagProduct?.variants.find((variant) => variant.size === item.size)?.stock ?? 1;
-      return [{ ...item, quantity: Math.min(quantity, stock, 5) }];
-    });
-    saveBag(next);
-    setBag(next);
   }
 
   return (
@@ -339,7 +326,7 @@ export default function Storefront({ product, products, categories, settings, ac
           <div className="empty-cart"><Icon name="bag" size={34} /><h2>Your bag is waiting</h2><p>Start with the first Sana edit.</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.getElementById("shop")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the drop</button></div>
         ) : (
           <div className="cart-content">
-            <BagLines lines={lines} changeQuantity={changeQuantity} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} />
+            <BagLines lines={lines} onChange={saveBag} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} />
             <div className="cart-summary">{bagCount ? <><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></> : <p>Your saved pieces are currently unavailable.</p>}</div>
             {checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <Icon name="arrow" size={18} /></a>}<p className="secure-line"><Icon name="shield" size={16} /> Protected checkout · UPI · Cards</p>
           </div>
