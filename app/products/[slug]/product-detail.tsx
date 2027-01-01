@@ -12,7 +12,7 @@ import ShopHeader from "../../components/shop-header";
 import { whatsappHref } from "../../../lib/whatsapp";
 import { addBagQuantity, type BagItem, readStoredBag, writeStoredBag } from "../../../lib/bag-storage";
 import { describeSections } from "../../../lib/product-description";
-import { gallerySwipeStep, safeShopReturnTo } from "../../../lib/mobile-shop";
+import { galleryImageIndex, gallerySwipeStep, safeShopReturnTo } from "../../../lib/mobile-shop";
 
 function money(value: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
@@ -20,7 +20,7 @@ function money(value: number) {
 
 export default function ProductDetail({ product, returnTo }: { product: CatalogProduct; returnTo?: string }) {
   const router = useRouter();
-  const [image, setImage] = useState(0);
+  const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [size, setSize] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [showGuide, setShowGuide] = useState(false);
@@ -44,6 +44,7 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
   const effectiveSize = product.hasSizes ? size : defaultVariant?.size ?? "";
   const selectedStock = product.variants.find((variant) => variant.size === effectiveSize)?.stock ?? 0;
   const images = product.images.length ? product.images : ["/products/sea-mist-01.webp"];
+  const image = galleryImageIndex(images, selectedPhoto);
   const sizingUnclear = product.hasSizes && /free[ -]*size|one size fits/i.test(`${product.description} ${product.eyebrow}`);
   const canBuy = Boolean(effectiveSize) && selectedStock > 0;
   const maxQuantity = Math.max(1, Math.min(5, selectedStock));
@@ -142,10 +143,10 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
               touchStart.current = null;
               if (!start || touches.length || changedTouches.length !== 1) return;
               const step = gallerySwipeStep(changedTouches[0].clientX - start.x, changedTouches[0].clientY - start.y);
-              if (step) setImage((current) => (current + step + images.length) % images.length);
+              if (step) setSelectedPhoto(images[(image + step + images.length) % images.length]);
             }}
           >
-            <button type="button" className="product-zoom-trigger" onClick={() => setZoomOpen(true)} aria-label="Tap to zoom product photo"><img {...photo(images[image] ?? images[0], "detail")} alt={`${product.name}, view ${image + 1}`} fetchPriority="high" decoding="async" /></button><span className="product-image-count" aria-live="polite">{image + 1} / {images.length}</span></div><div className="product-page-thumbs">{images.map((url, index) => <button key={url} className={image === index ? "active" : ""} onClick={() => setImage(index)} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><img {...photo(url, "thumb")} alt="" loading="lazy" decoding="async" /></button>)}</div></section>
+            <button type="button" className="product-zoom-trigger" onClick={() => setZoomOpen(true)} aria-label="Tap to zoom product photo"><img {...photo(images[image], "detail")} alt={`${product.name}, view ${image + 1}`} fetchPriority="high" decoding="async" /></button><span className="product-image-count" aria-live="polite">{image + 1} / {images.length}</span></div><div className="product-page-thumbs">{images.map((url, index) => <button key={url} className={image === index ? "active" : ""} onClick={() => setSelectedPhoto(url)} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><img {...photo(url, "thumb")} alt="" loading="lazy" decoding="async" /></button>)}</div></section>
         <section className="product-page-copy">
           <p className="kicker">{product.eyebrow}</p>
           <h1>{product.name}</h1>
@@ -181,7 +182,7 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
       </div>
       <section className="product-page-story"><p className="kicker">Look closer</p><h2>Real photos. Every useful angle.</h2><p>Phone-shot details stay uncropped on a softly balanced canvas, so the colour, length and finishing remain easy to judge.</p></section>
       {stickyAction && !zoomOpen && <div className="product-sticky-action">{bagNotice && <p>{bagNotice} <Link href="/shop?bag=open">View bag</Link></p>}<span><strong>{money(product.price * quantity)}</strong><small>{product.hasSizes ? (size ? `Size ${size}` : "Choose size") : "Free size"}</small></span>{sizingUnclear ? <a href={whatsappHref(`Hi Sana, could you confirm the fit and pre-order timing for ${product.name}?`)} target="_blank" rel="noreferrer">Ask Sana</a> : <button type="button" onClick={() => { if (product.hasSizes && (!size || !selectedStock)) { sizeGroupRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); sizeGroupRef.current?.querySelector<HTMLButtonElement>("button:not(.sold-out)")?.focus({ preventScroll: true }); return; } addToBag(); }} disabled={!availableVariants.length}>{!availableVariants.length ? "Sold out" : product.hasSizes && (!size || !selectedStock) ? "Choose size" : "Add to bag"}</button>}</div>}
-      {zoomOpen && <div ref={zoomRef} className="product-zoom" role="dialog" aria-modal="true" aria-label={`Zoomed photo of ${product.name}`} onClick={() => setZoomOpen(false)}><button type="button" aria-label="Close zoom" onClick={() => setZoomOpen(false)}>×</button><img src={images[image]} alt={`${product.name}, enlarged view ${image + 1}`} /><span>{image + 1} / {images.length}</span></div>}
+      {zoomOpen && <div ref={zoomRef} className="product-zoom" role="dialog" aria-modal="true" aria-label={`Zoomed photo of ${product.name}`} onClick={(event) => { if (event.target === event.currentTarget) closeZoom(); }}><button type="button" aria-label="Close zoom" onClick={closeZoom}>×</button><img src={images[image]} alt={`${product.name}, enlarged view ${image + 1}`} /><span>{image + 1} / {images.length}</span></div>}
       <WhatsAppFloat message={whatsappMessage} />
     </main>
   );

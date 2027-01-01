@@ -89,3 +89,17 @@ export function bagForCatalog<T extends { id: string; price: number; variants: {
   const bagSubtotal = lines.reduce((sum, line) => sum + (line.product?.price ?? 0) * line.quantity, 0);
   return { lines, checkoutItems, bagSubtotal };
 }
+
+// The stepper edits saved quantities. Temporary stock limits constrain increases and checkout only.
+export function changeBagLine(
+  lines: { item: BagItem; stock: number }[],
+  index: number,
+  action: "decrease" | "increase" | "remove",
+): BagItem[] {
+  return lines.flatMap(({ item, stock }, lineIndex) => {
+    if (lineIndex !== index) return [item];
+    if (action === "remove" || (action === "decrease" && item.quantity === 1)) return [];
+    if (action === "increase" && item.quantity >= Math.min(stock, 5)) return [item];
+    return [{ ...item, quantity: item.quantity + (action === "increase" ? 1 : -1) }];
+  });
+}

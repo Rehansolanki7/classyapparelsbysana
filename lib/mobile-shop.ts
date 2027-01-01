@@ -34,3 +34,8 @@ export function gallerySwipeStep(dx: number, dy: number) {
   if (Math.abs(dx) <= 40 || Math.abs(dx) <= Math.abs(dy)) return 0;
   return dx < 0 ? 1 : -1;
 }
+
+// Keep the same photo when the catalogue reorders it, or use the new first photo.
+export function galleryImageIndex(images: readonly string[], selectedPhoto: string | null) {
+  return selectedPhoto === null ? 0 : Math.max(0, images.indexOf(selectedPhoto));
+}
