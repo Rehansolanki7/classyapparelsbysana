@@ -124,7 +124,11 @@ export default function SizeSelect({
           role="option"
           aria-selected={index === selectedIndex}
           tabIndex={index === highlightedIndex ? 0 : -1}
-          onClick={() => chooseOption(option)}
+          onClick={(event) => {
+            // The control is also used inside a label. Do not let its native click activate the trigger again.
+            event.preventDefault();
+            chooseOption(option);
+          }}
           onKeyDown={(event) => handleOptionKeyDown(event, index)}
         >
           <span>{option.size}</span>

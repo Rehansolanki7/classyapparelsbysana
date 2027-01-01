@@ -5,6 +5,7 @@ export type BagItem = { productId: string; size: string; quantity: number };
 export const BAG_KEY = "classy-apparels-bag-v1";
 export const BAG_COOKIE = "classy_apparels_bag";
 export const BAG_LIMIT = 10;
+export const BAG_SAVE_ERROR = "Your browser could not save this bag change. Allow site storage and try again.";
 
 function parseBag(serialized: string | null): BagItem[] | null {
   if (!serialized) return null;
@@ -46,7 +47,8 @@ export function writeStoredBag(items: BagItem[]): boolean {
     document.cookie = `${pair}; path=/; max-age=2592000; samesite=lax`;
     wrote ||= document.cookie.split("; ").includes(pair);
   } catch { /* Payment confirmation must not depend on optional browser storage. */ }
-  return wrote;
+  // A rejected local write can leave an older readable bag that shadows a newer cookie.
+  return wrote && JSON.stringify(readStoredBag()) === serialized;
 }
 
 export function addBagQuantity(items: BagItem[], addition: BagItem, stock = 5): { items: BagItem[]; added: number; reason?: "bag-full" | "quantity-limit" } {

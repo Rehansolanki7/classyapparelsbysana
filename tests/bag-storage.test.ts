@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { addBagQuantity, bagForCatalog, changeBagLine, BAG_LIMIT, readStoredBag, removePurchasedBagItems, writeStoredBag, type BagItem } from "../lib/bag-storage";
 import { formatPaise, formatRupees } from "../lib/money";
 import { validateAddress } from "../lib/customer";
@@ -98,4 +99,33 @@ test("increasing a saved line respects stock and the five-unit limit", () => {
   assert.equal(increase(1, 2), 2);
   assert.equal(increase(2, 2), 2);
   assert.equal(increase(5, 8), 5);
+});
+
+test("a readable stale local bag cannot be reported as a successful cookie save", () => {
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const previous = [item("previous")];
+  let cookie = "";
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: { getItem: () => JSON.stringify(previous), setItem() { throw new Error("quota"); } } } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { get cookie() { return cookie; }, set cookie(value: string) { cookie = value; } } });
+  try {
+    assert.equal(writeStoredBag([item("new")]), false);
+    assert.deepEqual(readStoredBag(), previous);
+  } finally {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
+    Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
+  }
+});
+
+test("both bag entry points reject failed saves before updating the drawer or opening it", async () => {
+  for (const [path, openDrawer] of [["../app/storefront.tsx", "setCartOpen"], ["../app/shop/shop-client.tsx", "setBagOpen"]]) {
+    const source = await readFile(new URL(path, import.meta.url), "utf8");
+    const save = source.slice(source.indexOf("function saveBag("), source.indexOf("function addToBag("));
+    assert.match(save, /if \(!writeStoredBag\(next\)\) return false;\s*setBag\(next\)/);
+    assert.match(save, /if \(!saveBag\(next\)\) setBagSaveError\(BAG_SAVE_ERROR\)/);
+    const add = source.slice(source.indexOf("function addToBag("), source.indexOf("\n  return (", source.indexOf("function addToBag(")));
+    assert.match(add, new RegExp("if \\(!saveBag\\(result\\.items\\)\\) \\{[\\s\\S]*?return;\\s*\\}[\\s\\S]*?" + openDrawer + "\\(true\\)"));
+    assert.match(source, /<BagLines lines=\{lines\} onChange=\{changeBag\}/);
+    assert.match(source, /role="alert"\>\{bagSaveError\}/);
+  }
 });
