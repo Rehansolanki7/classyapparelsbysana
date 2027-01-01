@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import type { CatalogProduct } from "../../lib/catalog";
-import type { bagForCatalog } from "../../lib/bag-storage";
+import { changeBagLine, type BagItem, type bagForCatalog } from "../../lib/bag-storage";
 import { formatRupees } from "../../lib/money";
 
-export default function BagLines({ lines, changeQuantity, image }: {
+export default function BagLines({ lines, onChange, image }: {
   lines: ReturnType<typeof bagForCatalog<CatalogProduct>>["lines"];
-  changeQuantity: (index: number, quantity: number) => void;
+  onChange: (items: BagItem[]) => void;
   image: (product: CatalogProduct) => ReactNode;
 }) {
   return <div className="shop-bag-items">
@@ -20,13 +20,13 @@ export default function BagLines({ lines, changeQuantity, image }: {
             {quantity < item.quantity && <small>Only {quantity} of {item.quantity} available for checkout.</small>}
             <small>{formatRupees(product.price * quantity)}</small>
             <div className="quantity-control">
-              <button onClick={() => changeQuantity(index, quantity - 1)} aria-label="Decrease quantity">−</button>
-              <span>{quantity}</span>
-              <button disabled={quantity >= Math.min(stock, 5)} onClick={() => changeQuantity(index, quantity + 1)} aria-label="Increase quantity">+</button>
+              <button onClick={() => onChange(changeBagLine(lines, index, "decrease"))} aria-label="Decrease quantity">−</button>
+              <span>{item.quantity}</span>
+              <button disabled={item.quantity >= Math.min(stock, 5)} onClick={() => onChange(changeBagLine(lines, index, "increase"))} aria-label="Increase quantity">+</button>
             </div>
           </>}
         </div>
-        <button className="bag-remove" onClick={() => changeQuantity(index, 0)} aria-label={`Remove ${name}`}>×</button>
+        <button className="bag-remove" onClick={() => onChange(changeBagLine(lines, index, "remove"))} aria-label={`Remove ${name}`}>×</button>
       </div>;
     })}
   </div>;

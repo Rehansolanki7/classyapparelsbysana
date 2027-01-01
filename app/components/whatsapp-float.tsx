@@ -15,6 +15,19 @@ function nearestCorner(x: number, y: number): Corner {
 
 export default function WhatsAppFloat({ message }: { message?: string } = {}) {
   const pathname = usePathname();
+  // Keep the payment experience focused on the secure checkout flow.
+  if (pathname === "/checkout" || pathname.startsWith("/checkout/")) return null;
+  // Owner tools should stay free of customer-facing overlays and accidental
+  // external-navigation shortcuts while fulfilment work is in progress.
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) return null;
+  // Product, shop and home pages provide a more useful contextual draft.
+  if (!message && (pathname === "/" || pathname === "/shop" || pathname.startsWith("/products/"))) return null;
+
+  // Keep drag state and overlap observers local to a visible bubble on this route.
+  return <WhatsAppBubble key={pathname} draft={message || "Hi Sana, I found your website and would love help choosing an outfit."} />;
+}
+
+function WhatsAppBubble({ draft }: { draft: string }) {
   const [corner, setCorner] = useState<Corner>("bottom-right");
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
   const [obstructed, setObstructed] = useState(false);
@@ -69,17 +82,7 @@ export default function WhatsAppFloat({ message }: { message?: string } = {}) {
       window.removeEventListener("scroll", scheduleCheck);
       window.removeEventListener("resize", scheduleCheck);
     };
-  }, [corner, dragging, pathname]);
-
-  // Keep the payment experience focused on the secure checkout flow.
-  if (pathname === "/checkout" || pathname.startsWith("/checkout/")) return null;
-  // Owner tools should stay free of customer-facing overlays and accidental
-  // external-navigation shortcuts while fulfilment work is in progress.
-  if (pathname === "/admin" || pathname.startsWith("/admin/")) return null;
-  // Product, shop and home pages provide a more useful contextual draft.
-  if (!message && (pathname === "/" || pathname === "/shop" || pathname.startsWith("/products/"))) return null;
-
-  const draft = message || "Hi Sana, I found your website and would love help choosing an outfit.";
+  }, [corner, dragging]);
 
   function onPointerDown(event: ReactPointerEvent<HTMLAnchorElement>) {
     justDragged.current = false;

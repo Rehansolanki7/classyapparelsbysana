@@ -28,7 +28,8 @@ export default function ShopClient({ products, categories, settings, initialBagO
   const params = useSearchParams();
   const categorySlug = params.get("category");
   const category = categorySlug && categories.some((item) => item.slug === categorySlug) ? categorySlug : "all";
-  const availability = params.get("availability") || "all";
+  const stockFilter = params.get("availability");
+  const availability = stockFilter === "in_stock" || stockFilter === "sold_out" ? stockFilter : "all";
   const priceBand = params.get("price") || "all";
   const urlQuery = (params.get("q") || "").slice(0, 100);
   const [query, setInput] = useState(urlQuery);
@@ -131,7 +132,7 @@ export default function ShopClient({ products, categories, settings, initialBagO
 
   function saveBag(next: BagItem[]) {
     writeStoredBag(next);
-    return next;
+    setBag(next);
   }
 
   function addToBag(product: CatalogProduct) {
@@ -143,23 +144,9 @@ export default function ShopClient({ products, categories, settings, initialBagO
     }
     const result = addBagQuantity(bag, { productId: product.id, size, quantity: 1 }, variant.stock);
     if (!result.added) { setNoticeId(`${product.id}:${result.reason ?? "limit"}`); return; }
-    const next = result.items;
-    saveBag(next);
-    setBag(next);
+    saveBag(result.items);
     setNoticeId(result.reason === "quantity-limit" ? `${product.id}:quantity-limit` : "");
     setBagOpen(true);
-  }
-
-  function changeQuantity(index: number, quantity: number) {
-    const next = bag.flatMap((item, itemIndex) => {
-      if (itemIndex !== index) return [item];
-      if (quantity <= 0) return [];
-      const product = products.find((candidate) => candidate.id === item.productId);
-      const stock = product?.variants.find((variant) => variant.size === item.size)?.stock ?? 1;
-      return [{ ...item, quantity: Math.min(quantity, stock, 5) }];
-    });
-    saveBag(next);
-    setBag(next);
   }
 
   return (
@@ -191,7 +178,7 @@ export default function ShopClient({ products, categories, settings, initialBagO
       <button type="button" className={`overlay ${bagOpen ? "show" : ""}`} onClick={closeBag} aria-label="Close bag" tabIndex={bagOpen ? 0 : -1} />
       <aside ref={bagDialogRef} id="shop-bag" className={`side-panel cart-panel shop-cart-panel ${bagOpen ? "open" : ""}`} aria-hidden={!bagOpen} aria-labelledby="shop-bag-title" aria-modal="true" inert={!bagOpen} role="dialog" tabIndex={-1}>
         <div className="panel-header"><span id="shop-bag-title">Your bag · {bagCount}{bag.length > 0 && !bagCount ? " available" : ""}</span><button className="icon-button" onClick={closeBag} aria-label="Close bag">×</button></div>
-        {!bag.length ? <div className="empty-cart"><BagIcon /><h2>Your bag is waiting</h2><p>Choose a size and add a piece from the Sana edit.</p><button className="button button-dark" onClick={closeBag}>Continue shopping</button></div> : <div className="cart-content"><BagLines lines={lines} changeQuantity={changeQuantity} image={(product) => <img {...photo(product.images[0], "thumb")} alt="" loading="lazy" decoding="async" />} /><div className="cart-summary">{bagCount ? <><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></> : <p>Your saved pieces are currently unavailable.</p>}</div>{checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <span>→</span></a>}<p className="secure-line">Protected checkout · UPI · Cards</p></div>}
+        {!bag.length ? <div className="empty-cart"><BagIcon /><h2>Your bag is waiting</h2><p>Choose a size and add a piece from the Sana edit.</p><button className="button button-dark" onClick={closeBag}>Continue shopping</button></div> : <div className="cart-content"><BagLines lines={lines} onChange={saveBag} image={(product) => <img {...photo(product.images[0], "thumb")} alt="" loading="lazy" decoding="async" />} /><div className="cart-summary">{bagCount ? <><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></> : <p>Your saved pieces are currently unavailable.</p>}</div>{checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <span>→</span></a>}<p className="secure-line">Protected checkout · UPI · Cards</p></div>}
       </aside>
     </main>
   );
