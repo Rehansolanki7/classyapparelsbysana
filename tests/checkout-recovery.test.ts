@@ -60,8 +60,8 @@ test("pending lookup errors offer tracking instead of falling through to payment
 test("a single rejected product can be rechecked without another payment attempt", () => {
   const items = [{ productId: "a", quantity: 2 }];
   const rejected = [{ id: "a", packedWeightGrams: 400 }];
-  assert.equal(checkoutWeightGrams(items, rejected, rejected), 0);
-  assert.equal(checkoutWeightGrams(items, [{ id: "a", packedWeightGrams: 0 }], rejected), 0);
+  assert.equal(checkoutWeightGrams(items, rejected, rejected), null);
+  assert.equal(checkoutWeightGrams(items, [{ id: "a", packedWeightGrams: 0 }], rejected), null);
   assert.equal(checkoutWeightGrams(items, [{ id: "a", packedWeightGrams: 350 }], rejected), 700);
 });
 
@@ -69,9 +69,21 @@ test("removing another item cannot clear a server weight rejection", () => {
   const items = [{ productId: "a", quantity: 1 }, { productId: "b", quantity: 1 }];
   const rejected = [{ id: "a", packedWeightGrams: 400 }, { id: "b", packedWeightGrams: 200 }];
   const fresh = [{ id: "a", packedWeightGrams: 0 }, { id: "b", packedWeightGrams: 200 }];
-  assert.equal(checkoutWeightGrams(items, rejected, rejected), 0);
-  assert.equal(checkoutWeightGrams([items[0]], rejected, rejected), 0);
-  assert.equal(checkoutWeightGrams([items[0]], fresh, rejected), 0);
+  assert.equal(checkoutWeightGrams(items, rejected, rejected), null);
+  assert.equal(checkoutWeightGrams([items[0]], rejected, rejected), null);
+  assert.equal(checkoutWeightGrams([items[0]], fresh, rejected), null);
   assert.equal(checkoutWeightGrams([items[1]], fresh, rejected), 200);
-  assert.equal(checkoutWeightGrams(items, [fresh[1]], rejected), 0);
+  assert.equal(checkoutWeightGrams(items, [fresh[1]], rejected), null);
+});
+
+test("an empty cart has a zero weight, while unknown and invalid weights are distinct", () => {
+  const valid = [{ id: "a", packedWeightGrams: 400 }];
+  const items = [{ productId: "a", quantity: 2 }];
+  assert.equal(checkoutWeightGrams([], valid, null), 0);
+  assert.equal(checkoutWeightGrams([], valid, valid), 0);
+  assert.equal(checkoutWeightGrams(items, [], null), null);
+  for (const weight of [0, -50, NaN, Infinity]) {
+    assert.equal(checkoutWeightGrams(items, [{ id: "a", packedWeightGrams: weight }], null), null);
+  }
+  assert.equal(checkoutWeightGrams(items, valid, null), 800);
 });

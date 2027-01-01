@@ -4,14 +4,15 @@ export function checkoutWeightGrams(
   items: { productId: string; quantity: number }[],
   products: WeightedProduct[],
   rejectedCatalog: WeightedProduct[] | null,
-) {
+): number | null {
+  if (items.length === 0) return 0;
   // The order API does not identify the offending item. Only a fresh server
   // catalogue from the dynamic checkout route can clear this rejection.
-  if (products === rejectedCatalog) return 0;
+  if (products === rejectedCatalog) return null;
   let total = 0;
   for (const item of items) {
     const weight = products.find(product => product.id === item.productId)?.packedWeightGrams;
-    if (!weight || weight <= 0) return 0;
+    if (weight === undefined || !Number.isFinite(weight) || weight <= 0) return null;
     total += weight * item.quantity;
   }
   return total;
