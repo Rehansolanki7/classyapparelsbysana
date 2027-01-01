@@ -16,7 +16,8 @@ test("admin keeps failures visible, refreshes known orders and scopes uploads to
 
 test("restock requests can be renewed and customer mail is tracked separately", async () => {
   assert.match(await source("app/api/restock/route.ts"), /onDuplicateKeyUpdate\(\{ set: \{ notifiedAt: null/);
-  assert.match(await source("scripts/migrate-hostinger.ts"), /0015_customer_notification/);
+  assert.match(await source("scripts/migrate-hostinger.ts"), /0015_customer_notification", "0016_customer_notification_pending"/);
+  assert.match(await source("drizzle-hostinger/0016_customer_notification_pending.sql"), /NULL DEFAULT 'pending'/);
   assert.match(await source("lib/order-notifications.ts"), /Promise.allSettled\(\[notify\("admin"\), notify\("customer"\)\]/);
 });
 
@@ -43,6 +44,7 @@ test("a normal retry sends only missing mail and a forced store copy never repla
   assert.equal(shouldSendOrderMail({ ...legacy, adminNotificationStatus: "failed", adminNotifiedAt: "2026-01-15 00:00:00" }, "customer"), false);
   assert.equal(shouldSendOrderMail({ ...legacy, adminNotificationStatus: "pending" }, "customer"), true);
   assert.equal(shouldSendOrderMail({ ...legacy, customerNotificationStatus: "sent" }, "customer", true), false);
+  assert.equal(shouldSendOrderMail({ ...legacy, customerNotificationStatus: "pending" }, "customer"), true);
   assert.equal(shouldSendOrderMail({ ...legacy, customerNotificationStatus: "failed" }, "customer"), true);
   assert.equal(shouldSendOrderMail({ ...legacy, customerNotificationStatus: "failed" }, "admin"), false);
   assert.equal(shouldSendOrderMail({ ...legacy, adminNotificationStatus: "failed", customerNotificationStatus: "sent" }, "admin"), true);
@@ -72,7 +74,22 @@ test("order writes send only edited fields and guard status transitions against 
   assert.match(dashboard, /JSON.stringify\(\{ id: order.id, legalHold \}\)/);
   assert.match(dashboard, /if \(busy\) return;\s+let active = true;[\s\S]*?\[orderLimit, busy\]/);
   const route = await source("app/api/admin/orders/route.ts");
-  assert.match(route, /if \(value === undefined\) continue;/);
+  assert.match(await source("lib/admin-order-tracking.ts"), /if \(value === undefined\) continue;/);
+  assert.match(route, /validateTrackingEdits\(payload\);[\s\S]*?status: 400/);
   assert.match(route, /legalHold: typeof payload.legalHold === "boolean" \? payload.legalHold : undefined/);
   assert.match(route, /eq\(orders.status, order.status\), eq\(orders.paymentStatus, order.paymentStatus\)[\s\S]*?if \(!updated.affectedRows\)[\s\S]*?status: 409/);
+});
+
+test("reject overlong tracking edits without truncating, allow complete boundary values and preserve omitted fields", async () => {
+  const { validateTrackingEdits } = await import("../lib/admin-order-tracking");
+  const baseUrl = "https://courier.example.test/track/";
+  const fullUrl = baseUrl + "x".repeat(500 - baseUrl.length);
+  const valid = { courierName: "A".repeat(100), trackingNumber: "B".repeat(120), trackingUrl: fullUrl };
+  assert.deepEqual(validateTrackingEdits(valid), { tracking: valid });
+  assert.deepEqual(validateTrackingEdits({ trackingUrl: "" }), { tracking: { trackingUrl: "" } });
+  assert.deepEqual(validateTrackingEdits({ courierName: " A " }), { tracking: { courierName: "A" } });
+  for (const [key, value] of Object.entries(valid)) {
+    assert.ok("error" in validateTrackingEdits({ [key]: value + "x" }));
+  }
+  assert.ok("error" in validateTrackingEdits({ trackingUrl: "http://example.test" }));
 });

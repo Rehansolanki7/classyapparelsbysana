@@ -4,7 +4,7 @@ import { orders } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
 import { getAdminOrdersPage } from "../../../../lib/admin-order-data";
 import { parseAdminOrderLimit } from "../../../../lib/admin-order-filters";
-import type { TrackingEdits } from "../../../../lib/admin-order-tracking";
+import { type TrackingEdits, validateTrackingEdits } from "../../../../lib/admin-order-tracking";
 import { sendPaidOrderNotifications } from "../../../../lib/order-notifications";
 import { cancelPendingOrderAndRelease, completeRefundOnce, finalizeCapturedOrder, recordPendingRefund } from "../../../../lib/orders";
 import { recordEvent } from "../../../../lib/logging";
@@ -65,14 +65,9 @@ export async function PATCH(request: Request) {
   if (payload.expectedStatus !== undefined && payload.expectedStatus !== order.status) {
     return Response.json({ error: "Order status changed. Refresh and check the order before retrying." }, { status: 409 });
   }
-  const tracking: TrackingEdits = {};
-  for (const key of ["courierName", "trackingNumber", "trackingUrl"] as const) {
-    const value = payload[key];
-    if (value === undefined) continue;
-    if (typeof value !== "string") return Response.json({ error: "Invalid tracking details." }, { status: 400 });
-    tracking[key] = clean(value, key === "courierName" ? 100 : key === "trackingNumber" ? 120 : 500);
-  }
-  if (tracking.trackingUrl && !/^https:\/\//i.test(tracking.trackingUrl)) return Response.json({ error: "Tracking link must start with https://" }, { status: 400 });
+  const validated = validateTrackingEdits(payload);
+  if ("error" in validated) return Response.json({ error: validated.error }, { status: 400 });
+  const { tracking } = validated;
   // Shipment details may be added after dispatch. The fulfilment status is
   // still protected by captured payment and the transition table below, while
   // customers see "Updating shortly" until the courier/AWB is entered.

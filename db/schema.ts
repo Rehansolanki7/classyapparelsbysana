@@ -219,7 +219,7 @@ export const orders = mysqlTable("orders", {
   trackingUrl: varchar("tracking_url", { length: 500 }).notNull().default(""),
   shippedAt: datetime("shipped_at", { mode: "string" }),
   deliveredAt: datetime("delivered_at", { mode: "string" }),
-  customerNotificationStatus: mysqlEnum("customer_notification_status", ["sent", "failed", "not_configured"]),
+  customerNotificationStatus: mysqlEnum("customer_notification_status", ["sent", "failed", "not_configured", "pending"]).default("pending"),
   adminNotificationStatus: mysqlEnum("admin_notification_status", ["pending", "sent", "failed", "not_configured"]).notNull().default("pending"),
   adminNotifiedAt: datetime("admin_notified_at", { mode: "string" }),
   expiresAt: datetime("expires_at", { mode: "string" }),

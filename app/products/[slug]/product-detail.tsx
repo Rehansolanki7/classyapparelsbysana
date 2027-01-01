@@ -40,10 +40,10 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
   const zoomRef = useOverlayDialog<HTMLDivElement>(zoomOpen, closeZoom);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const availableVariants = product.variants.filter((variant) => variant.active && variant.stock > 0);
-  const defaultVariant = product.variants.find((variant) => variant.active) ?? product.variants[0];
+  const defaultVariant = availableVariants[0] ?? product.variants.find((variant) => variant.active);
   const effectiveSize = product.hasSizes ? size : defaultVariant?.size ?? "";
   const restockNotice = restockResult?.size === effectiveSize ? restockResult.message : "";
-  const selectedStock = product.variants.find((variant) => variant.size === effectiveSize)?.stock ?? 0;
+  const selectedStock = product.variants.find((variant) => variant.active && variant.size === effectiveSize)?.stock ?? 0;
   const images = product.images.length ? product.images : ["/products/sea-mist-01.webp"];
   const image = galleryImageIndex(images, selectedPhoto);
   const sizingUnclear = product.hasSizes && /free[ -]*size|one size fits/i.test(`${product.description} ${product.eyebrow}`);
@@ -118,7 +118,7 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
     event.preventDefault();
     setRestockBusy(true);
     setRestockResult(null);
-    const variantId = product.variants.find((variant) => variant.size === effectiveSize)?.id ?? null;
+    const variantId = product.variants.find((variant) => variant.active && variant.size === effectiveSize)?.id ?? null;
     try {
       const response = await fetch("/api/restock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: restockEmail, productId: product.id, variantId }) });
       const result = await readJsonResponse<{ error?: string }>(response);

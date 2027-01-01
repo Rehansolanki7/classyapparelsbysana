@@ -1,4 +1,7 @@
-import { eq, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
+import type { RowDataPacket } from "mysql2/promise";
 import { getDb } from "../db";
 import { orderItems, orders } from "../db/schema";
 import { notificationConfiguration } from "./integrations";
@@ -24,15 +27,57 @@ type DeliveryState = Pick<typeof orders.$inferSelect, "adminNotificationStatus" 
 export function shouldSendOrderMail(order: DeliveryState, recipient: "admin" | "customer", forceAdmin = false) {
   if (recipient === "admin") return forceAdmin || order.adminNotificationStatus !== "sent";
   if (order.customerNotificationStatus === "sent") return false;
-  // Older orders recorded only the store delivery. Never replay those receipts.
+  // NULL is historical receipt state. New orders start explicitly pending.
+  // Never replay receipts for older orders whose store delivery was recorded.
   if (!order.customerNotificationStatus && (order.adminNotificationStatus === "sent" || order.adminNotifiedAt)) return false;
   return true;
 }
 
 export async function sendPaidOrderNotifications(orderId: string, forceAdmin = false) {
-  const db = getDb();
+  // GET_LOCK is connection-scoped and is shared by all Hostinger app workers.
+  // Use the same connection for queries and status updates so simultaneous
+  // deliveries cannot hold the whole pool while waiting on a second connection.
+  const connection = await getDb().$client.getConnection();
+  const lockName = "classy-mail:" + createHash("sha256")
+    .update(`${process.env.DB_NAME}:\0${orderId}`).digest("hex").slice(0, 48);
+  let acquired = false;
+  let reusable = false;
+  try {
+    const [rows] = await connection.query<RowDataPacket[]>("SELECT GET_LOCK(?, 0) AS acquired", [lockName]);
+    acquired = rows[0]?.acquired === 1;
+    reusable = acquired || rows[0]?.acquired === 0;
+    if (!acquired) return false;
+    return await deliverOutstandingNotifications(drizzle({ client: connection }), orderId, forceAdmin);
+  } finally {
+    if (acquired) {
+      try {
+        const [rows] = await connection.query<RowDataPacket[]>("SELECT RELEASE_LOCK(?) AS released", [lockName]);
+        reusable = rows[0]?.released === 1;
+      } catch { reusable = false; }
+    }
+    if (reusable) connection.release();
+    else connection.destroy();
+  }
+}
+
+async function deliverOutstandingNotifications(db: MySql2Database, orderId: string, forceAdmin: boolean) {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
   if (!order || order.paymentStatus !== "captured" || !["paid", "processing", "shipped", "delivered"].includes(order.status)) return false;
+
+  const sendAdmin = shouldSendOrderMail(order, "admin", forceAdmin);
+  const sendCustomer = shouldSendOrderMail(order, "customer", forceAdmin);
+  if (!sendAdmin && !sendCustomer) return false;
+
+  // An older, unnotified order may still have a NULL receipt status. Persist
+  // the new delivery state before either recipient is attempted. If the
+  // customer send or its status update fails, a recorded store delivery must
+  // not make a subsequent retry mistake this order for a historical receipt.
+  if (sendCustomer && order.customerNotificationStatus === null) {
+    const [marked] = await db.update(orders)
+      .set({ customerNotificationStatus: "pending", updatedAt: sql`CURRENT_TIMESTAMP` })
+      .where(and(eq(orders.id, orderId), isNull(orders.customerNotificationStatus)));
+    if (!marked.affectedRows) return false;
+  }
 
   const config = notificationConfiguration();
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
@@ -47,7 +92,7 @@ export async function sendPaidOrderNotifications(orderId: string, forceAdmin = f
   async function notify(recipient: "admin" | "customer") {
     if (!order) return false;
     const admin = recipient === "admin";
-    if (!shouldSendOrderMail(order, recipient, forceAdmin)) return true;
+    if (admin ? !sendAdmin : !sendCustomer) return true;
     const to = admin ? config.adminEmail : order.email;
     let status: "not_configured" | "sent" | "failed" = "not_configured";
     if (to && config.fromEmail) {
@@ -64,6 +109,8 @@ export async function sendPaidOrderNotifications(orderId: string, forceAdmin = f
       : { customerNotificationStatus: status, updatedAt }).where(eq(orders.id, orderId));
     return status === "sent";
   }
+  // Both deliveries are independent. A failed store copy must not prevent
+  // a paid customer from receiving their confirmation.
   const delivered = await Promise.allSettled([notify("admin"), notify("customer")]);
   return delivered.every(result => result.status === "fulfilled" && result.value);
 }

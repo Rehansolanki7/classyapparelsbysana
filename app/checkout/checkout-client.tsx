@@ -121,7 +121,7 @@ export default function CheckoutClient({
   const subtotal = lines.reduce((sum, line) => sum + line.product.price * line.item.quantity, 0);
   const domestic = form.countryCode === "IN";
   const cartWeightGrams = checkoutWeightGrams(items, products, rejectedCatalog);
-  const packedWeightMissing = cartWeightGrams === 0;
+  const packedWeightMissing = cartWeightGrams === null;
   const requiresManualQuote = packedWeightMissing || manualShippingNeeded;
   const hasConfirmedShipping = !requiresManualQuote && shippingQuote?.subtotal === subtotal && shippingQuote.cartWeightGrams === cartWeightGrams;
   const shipping = hasConfirmedShipping ? shippingQuote!.shipping : 0;
@@ -208,7 +208,7 @@ export default function CheckoutClient({
     const postalReady = domestic ? /^[1-9]\d{5}$/.test(form.postalCode) : form.postalCode.trim().length >= 2;
     const requestId = ++shippingRequest.current;
     const requestKey = shippingKey.current;
-    if (!postalReady || packedWeightMissing) { setShippingQuote(null); setDeliveryNote(""); setManualShippingNeeded(false); return; }
+    if (!postalReady || cartWeightGrams === null || cartWeightGrams <= 0) { setShippingQuote(null); setDeliveryNote(""); setManualShippingNeeded(false); return; }
     try {
       const response = await fetch(`/api/shipping/serviceability?countryCode=${encodeURIComponent(form.countryCode)}&postalCode=${encodeURIComponent(form.postalCode)}&state=${encodeURIComponent(form.state)}&cartWeightGrams=${cartWeightGrams}`);
       const result = await readJsonResponse<{ serviceable?: boolean; manualQuoteRequired?: boolean; shippingPaise?: number; deliveryDaysMin?: number; deliveryDaysMax?: number; note?: string }>(response);
@@ -226,7 +226,7 @@ export default function CheckoutClient({
       setManualShippingNeeded(!domestic && cartWeightGrams > 0);
       setDeliveryNote("Delivery availability could not be confirmed. Please message Sana for help.");
     }
-  }, [domestic, form.countryCode, form.postalCode, form.state, cartWeightGrams, subtotal, packedWeightMissing]);
+  }, [domestic, form.countryCode, form.postalCode, form.state, cartWeightGrams, subtotal]);
 
   useEffect(() => {
     shippingKey.current = `${form.countryCode}|${form.postalCode.trim().toUpperCase()}|${form.state.trim().toLowerCase()}|${subtotal}|${cartWeightGrams}`;
@@ -291,7 +291,7 @@ export default function CheckoutClient({
       setError("Your bag is empty. Add a product before checking out.");
       return;
     }
-    if (requiresManualQuote) return;
+    if (requiresManualQuote || cartWeightGrams === null || cartWeightGrams <= 0) return;
     if (!reviewedBag) {
       setError("Review the updated availability and quantity before continuing.");
       return;
