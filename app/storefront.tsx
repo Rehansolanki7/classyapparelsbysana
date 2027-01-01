@@ -11,7 +11,7 @@ import BrandLogo from "./components/brand-logo";
 import { useOverlayDialog } from "./components/use-overlay-dialog";
 import { WHATSAPP_COMMUNITY_URL, whatsappHref } from "../lib/whatsapp";
 import BagLines from "./components/bag-lines";
-import { addBagQuantity, bagForCatalog, type BagItem, readStoredBag, writeStoredBag } from "../lib/bag-storage";
+import { addBagQuantity, bagForCatalog, type BagItem, readStoredBag, writeStoredBag, BAG_SAVE_ERROR } from "../lib/bag-storage";
 
 
 const sizeRows = [
@@ -77,6 +77,7 @@ export default function Storefront({ product, products, categories, settings, ac
   const [heroSliderPaused, setHeroSliderPaused] = useState(false);
   const [heroSliderStopped, setHeroSliderStopped] = useState(false);
   const [bag, setBag] = useState<BagItem[]>([]);
+  const [bagSaveError, setBagSaveError] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const [notice, setNotice] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -156,8 +157,14 @@ export default function Storefront({ product, products, categories, settings, ac
   const wholesaleMessage = "Hi Sana, I’m interested in placing a wholesale or bulk order. Please share your wholesale prices, minimum order quantity, available styles and delivery details.";
 
   function saveBag(next: BagItem[]) {
-    writeStoredBag(next);
+    if (!writeStoredBag(next)) return false;
     setBag(next);
+    setBagSaveError("");
+    return true;
+  }
+
+  function changeBag(next: BagItem[]) {
+    if (!saveBag(next)) setBagSaveError(BAG_SAVE_ERROR);
   }
 
   function addToBag() {
@@ -175,7 +182,10 @@ export default function Storefront({ product, products, categories, settings, ac
       setNotice(result.reason === "bag-full" ? "Your bag is full (10 different pieces). Remove a piece before adding another." : "You already have the maximum available quantity of this size in your bag.");
       return;
     }
-    saveBag(result.items);
+    if (!saveBag(result.items)) {
+      setNotice(BAG_SAVE_ERROR);
+      return;
+    }
     setNotice(result.reason === "quantity-limit" ? "You already have the maximum available quantity of this size in your bag." : "");
     setCartOpen(true);
   }
@@ -326,7 +336,8 @@ export default function Storefront({ product, products, categories, settings, ac
           <div className="empty-cart"><Icon name="bag" size={34} /><h2>Your bag is waiting</h2><p>Start with the first Sana edit.</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.getElementById("shop")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the drop</button></div>
         ) : (
           <div className="cart-content">
-            <BagLines lines={lines} onChange={saveBag} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} />
+            {bagSaveError && <p className="quick-add-notice" role="alert">{bagSaveError}</p>}
+            <BagLines lines={lines} onChange={changeBag} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} />
             <div className="cart-summary">{bagCount ? <><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></> : <p>Your saved pieces are currently unavailable.</p>}</div>
             {checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <Icon name="arrow" size={18} /></a>}<p className="secure-line"><Icon name="shield" size={16} /> Protected checkout · UPI · Cards</p>
           </div>
