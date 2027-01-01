@@ -4,6 +4,7 @@ import { orders } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
 import { getAdminOrdersPage } from "../../../../lib/admin-order-data";
 import { parseAdminOrderLimit } from "../../../../lib/admin-order-filters";
+import type { TrackingEdits } from "../../../../lib/admin-order-tracking";
 import { sendPaidOrderNotifications } from "../../../../lib/order-notifications";
 import { cancelPendingOrderAndRelease, completeRefundOnce, finalizeCapturedOrder, recordPendingRefund } from "../../../../lib/orders";
 import { recordEvent } from "../../../../lib/logging";
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   const rejected = await rejectUnlessAdmin(request);
   if (rejected) return rejected;
-  let payload: { id?: string; status?: string; courierName?: string; trackingNumber?: string; trackingUrl?: string; legalHold?: boolean };
+  let payload: TrackingEdits & { id?: string; status?: string; expectedStatus?: string; legalHold?: boolean };
   try {
     payload = await request.json() as typeof payload;
   } catch {
@@ -61,10 +62,17 @@ export async function PATCH(request: Request) {
   }
   if (!payload.status || !allowed.has(payload.status)) return Response.json({ error: "Invalid order update" }, { status: 400 });
 
-  const courierName = clean(payload.courierName, 100);
-  const trackingNumber = clean(payload.trackingNumber, 120);
-  const trackingUrl = clean(payload.trackingUrl, 500);
-  if (trackingUrl && !/^https:\/\//i.test(trackingUrl)) return Response.json({ error: "Tracking link must start with https://" }, { status: 400 });
+  if (payload.expectedStatus !== undefined && payload.expectedStatus !== order.status) {
+    return Response.json({ error: "Order status changed. Refresh and check the order before retrying." }, { status: 409 });
+  }
+  const tracking: TrackingEdits = {};
+  for (const key of ["courierName", "trackingNumber", "trackingUrl"] as const) {
+    const value = payload[key];
+    if (value === undefined) continue;
+    if (typeof value !== "string") return Response.json({ error: "Invalid tracking details." }, { status: 400 });
+    tracking[key] = clean(value, key === "courierName" ? 100 : key === "trackingNumber" ? 120 : 500);
+  }
+  if (tracking.trackingUrl && !/^https:\/\//i.test(tracking.trackingUrl)) return Response.json({ error: "Tracking link must start with https://" }, { status: 400 });
   // Shipment details may be added after dispatch. The fulfilment status is
   // still protected by captured payment and the transition table below, while
   // customers see "Updating shortly" until the courier/AWB is entered.
@@ -84,24 +92,25 @@ export async function PATCH(request: Request) {
   }
 
   const status = payload.status as "paid" | "processing" | "shipped" | "delivered" | "cancelled";
-  await db
+  const [updated] = await db
     .update(orders)
     .set({
       status,
-      courierName,
-      trackingNumber,
-      trackingUrl,
-      legalHold: typeof payload.legalHold === "boolean" ? payload.legalHold : order.legalHold,
+      ...tracking,
+      legalHold: typeof payload.legalHold === "boolean" ? payload.legalHold : undefined,
       shippedAt: status === "shipped" ? sql`COALESCE(${orders.shippedAt}, CURRENT_TIMESTAMP)` : undefined,
       deliveredAt: status === "delivered" ? sql`COALESCE(${orders.deliveredAt}, CURRENT_TIMESTAMP)` : undefined,
       updatedAt: sql`CURRENT_TIMESTAMP`,
     })
-    .where(eq(orders.id, payload.id));
+    .where(and(eq(orders.id, order.id), eq(orders.status, order.status), eq(orders.paymentStatus, order.paymentStatus)));
+  if (!updated.affectedRows) {
+    return Response.json({ error: "Order status changed. Refresh and check the order before retrying." }, { status: 409 });
+  }
   if (typeof payload.legalHold === "boolean" && payload.legalHold !== order.legalHold) {
     const user = await currentUser();
     await recordEvent({ severity: "security", eventType: payload.legalHold ? "admin.order_legal_hold_enabled" : "admin.order_legal_hold_removed", actorId: user?.id, entityType: "order", entityId: order.id });
   }
-  return Response.json({ ok: true, status });
+  return Response.json({ ok: true, status, tracking });
 }
 
 export async function POST(request: Request) {

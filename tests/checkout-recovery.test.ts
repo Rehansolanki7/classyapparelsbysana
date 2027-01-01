@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import CheckoutPage from "../app/checkout/page";
-import { loadRazorpay, shippingRupees } from "../app/checkout/payment";
+import { checkoutWeightGrams, loadRazorpay, shippingRupees } from "../app/checkout/payment";
 
 test("a missing or malformed shipping amount is different from an explicit free quote", () => {
   for (const value of [undefined, null, "", "0", NaN, Infinity, -1, 0.5]) assert.equal(shippingRupees(value), null);
@@ -55,4 +55,23 @@ test("a pending order without a bag survives sign-in and registration redirects"
 test("pending lookup errors offer tracking instead of falling through to payment", async () => {
   const page = await readFile(new URL("../app/checkout/page.tsx", import.meta.url), "utf8");
   assert.match(page, /try \{\s*\[order\] = await getDb\(\)[\s\S]*?eq\(orders.email, initialCustomer.email\)[\s\S]*?catch \{\s*return <main[\s\S]*?\/track-order\?order=\$\{pending\}/);
+});
+
+test("a single rejected product can be rechecked without another payment attempt", () => {
+  const items = [{ productId: "a", quantity: 2 }];
+  const rejected = [{ id: "a", packedWeightGrams: 400 }];
+  assert.equal(checkoutWeightGrams(items, rejected, rejected), 0);
+  assert.equal(checkoutWeightGrams(items, [{ id: "a", packedWeightGrams: 0 }], rejected), 0);
+  assert.equal(checkoutWeightGrams(items, [{ id: "a", packedWeightGrams: 350 }], rejected), 700);
+});
+
+test("removing another item cannot clear a server weight rejection", () => {
+  const items = [{ productId: "a", quantity: 1 }, { productId: "b", quantity: 1 }];
+  const rejected = [{ id: "a", packedWeightGrams: 400 }, { id: "b", packedWeightGrams: 200 }];
+  const fresh = [{ id: "a", packedWeightGrams: 0 }, { id: "b", packedWeightGrams: 200 }];
+  assert.equal(checkoutWeightGrams(items, rejected, rejected), 0);
+  assert.equal(checkoutWeightGrams([items[0]], rejected, rejected), 0);
+  assert.equal(checkoutWeightGrams([items[0]], fresh, rejected), 0);
+  assert.equal(checkoutWeightGrams([items[1]], fresh, rejected), 200);
+  assert.equal(checkoutWeightGrams(items, [fresh[1]], rejected), 0);
 });

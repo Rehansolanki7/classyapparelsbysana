@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addBagQuantity, bagForCatalog, BAG_LIMIT, readStoredBag, removePurchasedBagItems, writeStoredBag, type BagItem } from "../lib/bag-storage";
+import { addBagQuantity, bagForCatalog, changeBagLine, BAG_LIMIT, readStoredBag, removePurchasedBagItems, writeStoredBag, type BagItem } from "../lib/bag-storage";
 import { formatPaise, formatRupees } from "../lib/money";
 import { validateAddress } from "../lib/customer";
 
@@ -74,4 +74,28 @@ test("silent rejection by a browser does not report the bag as saved", () => {
     Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
     Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
   }
+});
+
+test("decrement edits one saved unit even when only one unit can check out", () => {
+  const saved = [item("other"), item("limited", "M", 3)];
+  const products = [{ id: "limited", price: 100, variants: [{ size: "M", active: true, stock: 1 }] }];
+  const drawer = (items: BagItem[]) => bagForCatalog(items, products);
+  const { lines } = drawer(saved);
+  const reduced = changeBagLine(lines, 1, "decrease");
+  assert.deepEqual(reduced, [item("other"), item("limited", "M", 2)]);
+  assert.deepEqual(drawer(reduced).checkoutItems, [item("limited")]);
+  assert.equal(drawer(reduced).bagSubtotal, 100);
+  assert.deepEqual(changeBagLine(lines, 1, "increase"), saved);
+  assert.deepEqual(changeBagLine(lines, 1, "remove"), [item("other")]);
+  const last = changeBagLine(drawer(reduced).lines, 1, "decrease");
+  assert.deepEqual(last, [item("other"), item("limited")]);
+  assert.deepEqual(changeBagLine(drawer(last).lines, 1, "decrease"), [item("other")]);
+});
+
+test("increasing a saved line respects stock and the five-unit limit", () => {
+  const increase = (quantity: number, stock: number) =>
+    changeBagLine([{ item: item("suit", "M", quantity), stock }], 0, "increase")[0].quantity;
+  assert.equal(increase(1, 2), 2);
+  assert.equal(increase(2, 2), 2);
+  assert.equal(increase(5, 8), 5);
 });

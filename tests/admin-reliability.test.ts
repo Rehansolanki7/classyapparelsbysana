@@ -6,7 +6,7 @@ const source = (path: string) => readFile(new URL("../" + path, import.meta.url)
 test("admin keeps failures visible, refreshes known orders and scopes uploads to their product", async () => {
   const dashboard = await source("app/admin/admin-dashboard.tsx");
   assert.match(dashboard, /current\?\.id === targetId/);
-  assert.match(dashboard, /const fresh = incoming.get\(order.id\)/);
+  assert.match(dashboard, /if \(active && Array.isArray\(result.orders\)\) setOrders\(result.orders\)/);
   assert.match(dashboard, /showNewProduct\(result.productId\)/);
   assert.match(dashboard, /unavailable.includes\("Orders"\)/);
   for (const file of ["app/admin/page.tsx", "app/api/admin/imports/route.ts"]) {
@@ -54,4 +54,25 @@ test("customer replies go to the shop and both delivery outcomes update the orde
   assert.match(notifications, /adminNotificationStatus: status, [^\n]+, updatedAt \}/);
   assert.match(notifications, /customerNotificationStatus: status, updatedAt \}/);
   assert.match(await source("app/admin/admin-dashboard.tsx"), /action: "retry_notification"/);
+});
+
+test("polling picks up remote shipment and hold changes while retaining only explicit edits", async () => {
+  const { editTracking } = await import("../lib/admin-order-tracking");
+  const saved = { courierName: "", trackingNumber: "", trackingUrl: "", status: "paid", legalHold: false };
+  const edits = editTracking(saved, {}, { courierName: "Courier" });
+  const fresh = { ...saved, trackingNumber: "AWB123", trackingUrl: "https://example.test/123", status: "shipped", legalHold: true };
+  assert.deepEqual({ ...fresh, ...edits }, { ...fresh, courierName: "Courier" });
+  assert.deepEqual(editTracking(fresh, edits, { courierName: "" }), {});
+  assert.deepEqual(editTracking(fresh, {}, { trackingNumber: "" }), { trackingNumber: "" });
+});
+
+test("order writes send only edited fields and guard status transitions against concurrent changes", async () => {
+  const dashboard = await source("app/admin/admin-dashboard.tsx");
+  assert.match(dashboard, /JSON.stringify\(\{ id: order.id, expectedStatus: order.status, status, \.\.\.edits \}\)/);
+  assert.match(dashboard, /JSON.stringify\(\{ id: order.id, legalHold \}\)/);
+  assert.match(dashboard, /if \(busy\) return;\s+let active = true;[\s\S]*?\[orderLimit, busy\]/);
+  const route = await source("app/api/admin/orders/route.ts");
+  assert.match(route, /if \(value === undefined\) continue;/);
+  assert.match(route, /legalHold: typeof payload.legalHold === "boolean" \? payload.legalHold : undefined/);
+  assert.match(route, /eq\(orders.status, order.status\), eq\(orders.paymentStatus, order.paymentStatus\)[\s\S]*?if \(!updated.affectedRows\)[\s\S]*?status: 409/);
 });

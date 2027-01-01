@@ -1,3 +1,22 @@
+type WeightedProduct = { id: string; packedWeightGrams: number };
+
+export function checkoutWeightGrams(
+  items: { productId: string; quantity: number }[],
+  products: WeightedProduct[],
+  rejectedCatalog: WeightedProduct[] | null,
+) {
+  // The order API does not identify the offending item. Only a fresh server
+  // catalogue from the dynamic checkout route can clear this rejection.
+  if (products === rejectedCatalog) return 0;
+  let total = 0;
+  for (const item of items) {
+    const weight = products.find(product => product.id === item.productId)?.packedWeightGrams;
+    if (!weight || weight <= 0) return 0;
+    total += weight * item.quantity;
+  }
+  return total;
+}
+
 export function shippingRupees(paise: unknown) {
   return typeof paise === "number" && Number.isSafeInteger(paise) && paise >= 0 ? paise / 100 : null;
 }

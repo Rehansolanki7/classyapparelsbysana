@@ -8,6 +8,7 @@ import type { CatalogProduct } from "../../lib/catalog";
 import type { ManagedCategory } from "../../lib/categories";
 import { countryName } from "../../lib/locations";
 import { ADMIN_ORDER_PAGE_SIZE, DEFAULT_ADMIN_ORDER_LIMIT, MAX_ADMIN_ORDER_LIMIT, isFulfillableOrder, matchesOrderDateRange, matchesOrderFilter, parseAdminOrderLimit, type OrderFilter } from "../../lib/admin-order-filters";
+import { editTracking, type TrackingEdits } from "../../lib/admin-order-tracking";
 import AdminNotificationsPanel from "./admin-notifications-panel";
 import type { StorefrontSettings } from "../../lib/storefront-settings";
 import { SHIPPING_ZONES, type PincodeRule, type ShippingRateCard, type ShippingZone } from "../../lib/shipping-types";
@@ -330,6 +331,7 @@ export default function AdminDashboard({
   const [hasMoreImports, setHasMoreImports] = useState(moreImports);
   const [imports, setImports] = useState(initialImports);
   const [orders, setOrders] = useState(initialOrders);
+  const [trackingEdits, setTrackingEdits] = useState<Record<string, TrackingEdits>>({});
   const [coupons, setCoupons] = useState(initialCoupons);
   const [selectedId, setSelectedId] = useState(initialProducts[0]?.id ?? "");
   const [inventoryChanged, setInventoryChanged] = useState(false);
@@ -430,30 +432,27 @@ export default function AdminDashboard({
   }, [hasUnsavedChanges]);
 
   useEffect(() => {
+    // Discard outstanding polls during writes, and never overlap two reads.
+    if (busy) return;
     let active = true;
+    let reading = false;
     async function refreshOrders() {
+      if (reading) return;
+      reading = true;
       try {
         const response = await fetch(`/api/admin/orders?limit=${orderLimit}`, { cache: "no-store" });
         if (!response.ok) return;
         const result = await response.json().catch(() => ({})) as { orders?: OrderItem[] };
-        if (!active || !result.orders) return;
-        setOrders((current) => {
-          const incoming = new Map(result.orders!.map((order) => [order.id, order]));
-          // Only status fields are refreshed: courier and tracking edits live in this same state and must not be overwritten.
-          const merged = current.map((order) => {
-            const fresh = incoming.get(order.id);
-            return fresh ? { ...order, status: fresh.status, paymentStatus: fresh.paymentStatus, adminNotificationStatus: fresh.adminNotificationStatus, customerNotificationStatus: fresh.customerNotificationStatus } : order;
-          });
-          const known = new Set(current.map((order) => order.id));
-          return [...result.orders!.filter((order) => !known.has(order.id)), ...merged].slice(0, orderLimit);
-        });
+        if (active && Array.isArray(result.orders)) setOrders(result.orders);
       } catch {
         // The initial server-rendered order state remains usable if polling is unavailable.
+      } finally {
+        reading = false;
       }
     }
     const interval = window.setInterval(refreshOrders, 30_000);
     return () => { active = false; window.clearInterval(interval); };
-  }, [orderLimit]);
+  }, [orderLimit, busy]);
 
   // A dropped connection or an HTML error page must never leave "busy" stuck, which would disable every button until a reload.
   function guard<Args extends unknown[]>(action: (...args: Args) => Promise<void>, message = "We could not reach the server. Check your connection and try again.") {
@@ -946,8 +945,11 @@ export default function AdminDashboard({
     setBusy(false);
   });
 
-  function updateOrderDraft(id: string, patch: Partial<OrderItem>) {
-    setOrders((current) => current.map((order) => order.id === id ? { ...order, ...patch } : order));
+  function updateOrderDraft(order: OrderItem, change: TrackingEdits) {
+    setTrackingEdits(current => ({
+      ...current,
+      [order.id]: editTracking(order, current[order.id] ?? {}, change),
+    }));
   }
 
   async function loadOrders() {
@@ -1008,15 +1010,22 @@ export default function AdminDashboard({
   async function saveOrder(order: OrderItem, status = order.status, successMessage = "Order updated.") {
     setBusy(true);
     setNotice("");
+    const edits = trackingEdits[order.id];
     try {
       const response = await fetch("/api/admin/orders", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: order.id, status, courierName: order.courierName, trackingNumber: order.trackingNumber, trackingUrl: order.trackingUrl, legalHold: order.legalHold }),
+        body: JSON.stringify({ id: order.id, expectedStatus: order.status, status, ...edits }),
       });
-      const result = (await response.json().catch(() => ({}))) as { error?: string };
+      const result = (await response.json().catch(() => ({}))) as { error?: string; tracking?: TrackingEdits };
       if (response.ok) {
-        setOrders((current) => current.map((item) => item.id === order.id ? { ...item, courierName: order.courierName, trackingNumber: order.trackingNumber, trackingUrl: order.trackingUrl, status } : item));
+        setOrders(current => current.map(item => item.id === order.id ? { ...item, ...result.tracking, status } : item));
+        setTrackingEdits(current => {
+          if (current[order.id] !== edits) return current;
+          const next = { ...current };
+          delete next[order.id];
+          return next;
+        });
         setNotice(successMessage);
       } else setNotice(result.error || "Could not update the order.");
     } catch {
@@ -1047,7 +1056,7 @@ export default function AdminDashboard({
 
   const changeLegalHold = guard(async (order: OrderItem, legalHold: boolean) => {
     setBusy(true); setNotice("");
-    const response = await fetch("/api/admin/orders", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...order, legalHold }) });
+    const response = await fetch("/api/admin/orders", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: order.id, legalHold }) });
     const result = await response.json() as { error?: string };
     if (!response.ok) setNotice(result.error || "Could not update the legal-hold setting.");
     else { setOrders((current) => current.map((item) => item.id === order.id ? { ...item, legalHold } : item)); setNotice(legalHold ? "Legal hold enabled. Retention cleanup will skip this order." : "Legal hold removed."); }
@@ -1408,6 +1417,7 @@ export default function AdminDashboard({
           </section>
           {orders.length === 0 ? <div className="admin-empty"><span>□</span><h2>No paid orders yet</h2><p>Captured payments will appear here, ready to prepare for delivery.</p></div> : visibleOrders.length === 0 ? <div className="admin-empty"><span>⌕</span><h2>Nothing matches this view</h2><p>Try another order filter or clear the search.</p></div> : <div className="fulfilment-order-list">
             {shownOrders.map((order) => {
+              const edits = trackingEdits[order.id];
               const fulfilable = isFulfillableOrder(order);
               const whatsappUrl = customerWhatsappUrl(order.phone);
                     const nextAction = order.status === "paid" || order.status === "processing" ? "Mark shipped" : order.status === "shipped" ? "Mark delivered" : "";
@@ -1417,7 +1427,7 @@ export default function AdminDashboard({
                   <div className="fulfilment-order-grid">
                     <section className="order-customer-details"><p className="kicker">Delivery to</p><h4>{order.customerName}</h4><a href={`tel:${order.phone}`}>{order.phone}</a><a href={`mailto:${order.email}`}>{order.email}</a><p>{deliveryAddress(order)}</p>{order.customerNote && <div className="order-customer-note"><strong>Note for Sana</strong><p>{order.customerNote}</p></div>}<div><button type="button" className="button button-outline" aria-label={`Copy delivery details: ${order.orderNumber}`} onClick={() => copyDeliveryDetails(order)}>Copy delivery details</button>{whatsappUrl && <a className="text-link" href={whatsappUrl} target="_blank" rel="noreferrer">WhatsApp customer ↗</a>}</div></section>
                     <section className="order-items-summary"><p className="kicker">Pack these items</p>{order.items.length ? order.items.map((item, index) => <div key={`${item.productName}-${item.size}-${index}`}><strong>{item.quantity} × {item.productName}</strong><span>Size {item.size}</span></div>) : <p>Line items are unavailable. Do not dispatch before checking the customer order record.</p>}</section>
-                    <section className="order-fulfilment-actions"><p className="kicker">Fulfilment</p><h4>{order.status === "paid" ? "Ready to pack" : order.status === "processing" ? "Packing in progress" : order.status === "shipped" ? "On its way" : "Delivered"}</h4>{order.status !== "delivered" && <><label><span>Courier <small>optional for now</small></span><input value={order.courierName} onChange={(event) => updateOrderDraft(order.id, { courierName: event.target.value })} placeholder="Delhivery, Blue Dart…" /></label><label><span>Tracking number / AWB <small>can be added later</small></span><input value={order.trackingNumber} onChange={(event) => updateOrderDraft(order.id, { trackingNumber: event.target.value })} placeholder="Shipment reference" /></label><label><span>Tracking link <small>optional</small></span><input type="url" value={order.trackingUrl} onChange={(event) => updateOrderDraft(order.id, { trackingUrl: event.target.value })} placeholder="https://…" /></label><p className="order-tracking-hint">You can mark the order shipped now and add tracking details when the courier confirms the shipment.</p><div className="order-action-buttons"><button className="button button-outline" aria-label={`Save tracking: ${order.orderNumber}`} onClick={() => saveOrder(order, order.status, "Tracking details saved.")} disabled={busy}>Save tracking</button>{order.status === "paid" && <button className="button button-outline" aria-label={`Start packing: ${order.orderNumber}`} onClick={() => saveOrder(order, "processing", "Order moved to packing.")} disabled={busy}>Start packing</button>}{nextAction && <button className="button button-dark" aria-label={`${nextAction}: ${order.orderNumber}`} onClick={() => advanceOrder(order)} disabled={busy}>{nextAction}</button>}</div></>}{order.status === "delivered" && <p className="order-complete-note">This order is complete. Tracking details remain in the customer view.</p>}</section>
+                    <section className="order-fulfilment-actions"><p className="kicker">Fulfilment</p><h4>{order.status === "paid" ? "Ready to pack" : order.status === "processing" ? "Packing in progress" : order.status === "shipped" ? "On its way" : "Delivered"}</h4>{order.status !== "delivered" && <><label><span>Courier <small>optional for now</small></span><input value={edits?.courierName ?? order.courierName} disabled={busy} onChange={(event) => updateOrderDraft(order, { courierName: event.target.value })} placeholder="Delhivery, Blue Dart…" /></label><label><span>Tracking number / AWB <small>can be added later</small></span><input value={edits?.trackingNumber ?? order.trackingNumber} disabled={busy} onChange={(event) => updateOrderDraft(order, { trackingNumber: event.target.value })} placeholder="Shipment reference" /></label><label><span>Tracking link <small>optional</small></span><input type="url" value={edits?.trackingUrl ?? order.trackingUrl} disabled={busy} onChange={(event) => updateOrderDraft(order, { trackingUrl: event.target.value })} placeholder="https://…" /></label><p className="order-tracking-hint">You can mark the order shipped now and add tracking details when the courier confirms the shipment.</p><div className="order-action-buttons"><button className="button button-outline" aria-label={`Save tracking: ${order.orderNumber}`} onClick={() => saveOrder(order, order.status, "Tracking details saved.")} disabled={busy}>Save tracking</button>{order.status === "paid" && <button className="button button-outline" aria-label={`Start packing: ${order.orderNumber}`} onClick={() => saveOrder(order, "processing", "Order moved to packing.")} disabled={busy}>Start packing</button>}{nextAction && <button className="button button-dark" aria-label={`${nextAction}: ${order.orderNumber}`} onClick={() => advanceOrder(order)} disabled={busy}>{nextAction}</button>}</div></>}{order.status === "delivered" && <p className="order-complete-note">This order is complete. Tracking details remain in the customer view.</p>}</section>
                   </div>
                   <footer className="fulfilment-order-footer"><span>Payment confirmed</span><span className={`status-pill ${order.adminNotificationStatus}`}>Store email {order.adminNotificationStatus.replace("_", " ")}</span>{order.customerNotificationStatus && <span>Receipt {order.customerNotificationStatus.replace("_", " ")}</span>}{(order.adminNotificationStatus !== "sent" || (order.customerNotificationStatus && order.customerNotificationStatus !== "sent")) && <button type="button" className="text-link" aria-label={`Retry order email: ${order.orderNumber}`} onClick={() => resendOrderAlert(order.id)} disabled={busy}>Retry order email</button>}{(order.status === "paid" || order.status === "processing") && <button type="button" className="text-link refund-action" aria-label={`Cancel & refund order: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Cancel & refund order</button>}<a href={`/track-order?order=${encodeURIComponent(order.orderNumber)}`} target="_blank" rel="noreferrer">Customer view ↗</a><details><summary>More controls</summary><label className="feature-toggle"><input type="checkbox" checked={order.legalHold} onChange={(event) => changeLegalHold(order, event.target.checked)} disabled={busy} /><span>Legal hold</span></label></details></footer>
                 </> : <section className="order-payment-review"><p className="kicker">Not a shipping order</p><h4>{order.status === "refund_pending" ? "Refund in progress" : order.paymentStatus === "refunded" ? "Refunded" : "Payment has not been captured"}</h4><p>{order.status === "refund_pending" ? "Do not pack or dispatch this order. It remains here only until Razorpay confirms the full refund." : order.paymentStatus === "refunded" ? "This payment was refunded and cannot enter fulfilment." : "This payment attempt cannot enter packing or shipping. Canceled attempts have their delivery data cleared automatically."}</p><div>{order.razorpayOrderId && !["captured", "refunded"].includes(order.paymentStatus) && <button type="button" className="button button-outline" aria-label={`Check Razorpay again: ${order.orderNumber}`} onClick={() => reconcileOrder(order.id)} disabled={busy}>Check Razorpay again</button>}{order.paymentStatus === "captured" && <button type="button" className="button button-outline" aria-label={`Retry full refund: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Retry full refund</button>}<details><summary>Payment reference</summary><p>Payment: {order.paymentStatus.replace("_", " ")} · Fulfilment: {order.status.replace("_", " ")}</p></details></div></section>}

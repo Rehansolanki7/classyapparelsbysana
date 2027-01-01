@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { photo } from "../../lib/photo";
 import type { CatalogProduct } from "../../lib/catalog";
 import { readJsonResponse } from "../../lib/http";
@@ -11,7 +12,7 @@ import BrandLogo from "../components/brand-logo";
 import SizeSelect from "../components/size-select";
 import { readStoredBag, writeStoredBag, removePurchasedBagItems, type BagItem } from "../../lib/bag-storage";
 import { formatRupees } from "../../lib/money";
-import { loadRazorpay, shippingRupees } from "./payment";
+import { checkoutWeightGrams, loadRazorpay, shippingRupees } from "./payment";
 
 export type CheckoutSelection = { productId: string; size: string; quantity: number };
 type SavedAddress = { id: string; label: string; recipientName: string; phone: string; addressLine1: string; addressLine2: string; city: string; state: string; countryCode: string; postalCode: string; isDefault: boolean };
@@ -47,6 +48,15 @@ function money(value: number) {
   return formatRupees(value);
 }
 
+function RecheckDelivery() {
+  const router = useRouter();
+  const [checking, startTransition] = useTransition();
+  return <button type="button" className="button button-dark" disabled={checking}
+    onClick={() => startTransition(() => router.refresh())}>
+    {checking ? "Checking delivery…" : "Recheck delivery"}
+  </button>;
+}
+
 export default function CheckoutClient({
   products,
   initialItems,
@@ -75,7 +85,7 @@ export default function CheckoutClient({
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [paymentOrderUnavailable, setPaymentOrderUnavailable] = useState(false);
   const [manualShippingNeeded, setManualShippingNeeded] = useState(false);
-  const [serverWeightMissing, setServerWeightMissing] = useState(false);
+  const [rejectedCatalog, setRejectedCatalog] = useState<CatalogProduct[] | null>(null);
   const [deliveryNote, setDeliveryNote] = useState("");
   const [couponCode, setCouponCode] = useState("");
   const [appliedCouponCode, setAppliedCouponCode] = useState("");
@@ -110,8 +120,8 @@ export default function CheckoutClient({
   }), [items, products]);
   const subtotal = lines.reduce((sum, line) => sum + line.product.price * line.item.quantity, 0);
   const domestic = form.countryCode === "IN";
-  const packedWeightMissing = serverWeightMissing || lines.some(({ product }) => !(product.packedWeightGrams > 0));
-  const cartWeightGrams = lines.reduce((sum, line) => sum + line.product.packedWeightGrams * line.item.quantity, 0);
+  const cartWeightGrams = checkoutWeightGrams(items, products, rejectedCatalog);
+  const packedWeightMissing = cartWeightGrams === 0;
   const requiresManualQuote = packedWeightMissing || manualShippingNeeded;
   const hasConfirmedShipping = !requiresManualQuote && shippingQuote?.subtotal === subtotal && shippingQuote.cartWeightGrams === cartWeightGrams;
   const shipping = hasConfirmedShipping ? shippingQuote!.shipping : 0;
@@ -265,7 +275,6 @@ export default function CheckoutClient({
   }
 
   function removeItem(index: number) {
-    if (serverWeightMissing) { setServerWeightMissing(false); setError(""); }
     setReviewedBag(true);
     setItems((current) => current.filter((_, itemIndex) => itemIndex !== index));
     if (couponCode || discount) {
@@ -319,7 +328,12 @@ export default function CheckoutClient({
       if (!orderResponse.ok) {
         if (order.code === "PAYMENTS_NOT_CONFIGURED") setSetupNeeded(true);
         if (order.code === "PAYMENT_ORDER_UNAVAILABLE" || order.code === "PAYMENT_ORDER_SAVE_FAILED") setPaymentOrderUnavailable(true);
-        if (order.code === "PRODUCT_SHIPPING_WEIGHT_MISSING") setServerWeightMissing(true);
+        if (order.code === "PRODUCT_SHIPPING_WEIGHT_MISSING") {
+          setRejectedCatalog(products);
+          setShippingQuote(null);
+          setBusy(false);
+          return;
+        }
         if (order.code === "MANUAL_SHIPPING_QUOTE_REQUIRED") setManualShippingNeeded(true);
         throw new Error(order.error || "Checkout is temporarily unavailable. Please try again; no payment was taken.");
       }
@@ -453,7 +467,12 @@ export default function CheckoutClient({
           {initialCustomer && !selectedAddressId && <label className="checkout-save-address"><input type="checkbox" checked={saveAddress} onChange={(event) => setSaveAddress(event.target.checked)} /><span>Save this delivery address to my account for a faster next checkout.</span></label>}
           {initialReviewNeeded && !reviewedBag && <div className="checkout-error" role="status"><strong>Your bag changed</strong><p>Stock or availability changed since you added these pieces. Review the quantities and items below before payment.</p><button type="button" className="button button-dark" onClick={() => { setReviewedBag(true); setError(""); }}>I’ve reviewed the updated bag</button></div>}
           {error && <div className={`checkout-error ${cancelled ? "checkout-cancelled" : setupNeeded || manualShippingNeeded || packedWeightMissing ? "setup" : ""}`} role="alert"><strong>{cancelled ? "Payment cancelled" : setupNeeded ? "Online payment setup is pending" : paymentOrderUnavailable ? "Payment could not start" : packedWeightMissing ? "Product shipping setup is pending" : manualShippingNeeded ? (domestic ? "Delivery quote needed" : "International shipping quote needed") : "We couldn’t continue"}</strong><p>{error}</p>{(setupNeeded || manualShippingNeeded || packedWeightMissing) && <><a className="button whatsapp-checkout-button" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">{manualShippingNeeded ? "Request shipping quote on WhatsApp" : packedWeightMissing ? "Message Sana about delivery" : "Complete this order on WhatsApp"} <span aria-hidden="true">→</span></a><small className="whatsapp-checkout-note">WhatsApp will open with your order and delivery details ready to send.</small></>}</div>}
-          {packedWeightMissing && !error && <div className="checkout-error setup"><strong>Product shipping setup is pending</strong><p>This product needs a confirmed packed weight before payment. Please message Sana for a delivery quote.</p><a className="button whatsapp-checkout-button" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Message Sana about delivery <span aria-hidden="true">→</span></a></div>}
+          {packedWeightMissing && !error && <div className="checkout-error setup" role="alert">
+            <strong>Product shipping setup is pending</strong>
+            <p>We need a confirmed packed weight before payment. Please message Sana for a delivery quote.</p>
+            {rejectedCatalog && <RecheckDelivery />}
+            <a className="button whatsapp-checkout-button" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Message Sana about delivery <span aria-hidden="true">→</span></a>
+          </div>}
           {manualShippingNeeded && !error && <div className="checkout-error setup"><strong>{domestic ? "Delivery quote needed" : "International delivery is available"}</strong><p>Shipping is arranged manually. Request the final courier quote before payment.</p><a className="button whatsapp-checkout-button" href={whatsappHref(whatsappMessage)} target="_blank" rel="noreferrer">Request shipping quote on WhatsApp <span aria-hidden="true">→</span></a></div>}
           <div className="checkout-delivery-timeline" role="note"><strong>Please note before ordering</strong><p>Processing times vary by product. Some pieces take up to 7 working days, while others take 10–12 working days. If your order includes products with different timelines, the longer timeline will apply to the complete order.</p></div>
           {!requiresManualQuote && <section className="mobile-final-total" aria-live="polite">

@@ -7,7 +7,7 @@ import { PathnameContext, SearchParamsContext } from "next/dist/shared/lib/hooks
 import { createRequire } from "node:module";
 import { FALLBACK_PRODUCT } from "../lib/catalog";
 import { FALLBACK_CATEGORY } from "../lib/categories";
-import { gallerySwipeStep } from "../lib/mobile-shop";
+import { galleryImageIndex, gallerySwipeStep } from "../lib/mobile-shop";
 import { defaultStorefrontSettings } from "../lib/storefront-settings";
 
 // Load Next's CommonJS image entrypoint with the same default interop as the app build.
@@ -61,4 +61,12 @@ test("the sticky purchase bar and its safe-area clearance share a breakpoint", a
 test("only one bag notice announces updates when both actions are rendered", async () => {
   const product = await readFile(new URL("../app/products/[slug]/product-detail.tsx", import.meta.url), "utf8");
   assert.equal(product.match(/role="status">\{bagNotice\}/g)?.length, 1);
+});
+
+test("gallery and zoom retain the selected photo or start at the first available one", () => {
+  const photos = ["front.webp", "detail.webp", "back.webp"];
+  assert.equal(galleryImageIndex(photos, null), 0);
+  assert.equal(galleryImageIndex(photos, "back.webp"), 2);
+  assert.equal(galleryImageIndex(["front.webp", "back.webp"], "back.webp"), 1);
+  assert.equal(galleryImageIndex(["new.webp"], "back.webp"), 0);
 });
