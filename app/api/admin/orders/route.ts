@@ -4,6 +4,7 @@ import { orders } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
 import { getAdminOrdersPage } from "../../../../lib/admin-order-data";
 import { parseAdminOrderLimit } from "../../../../lib/admin-order-filters";
+import { type TrackingEdits, validateTrackingEdits } from "../../../../lib/admin-order-tracking";
 import { sendPaidOrderNotifications } from "../../../../lib/order-notifications";
 import { cancelPendingOrderAndRelease, completeRefundOnce, finalizeCapturedOrder, recordPendingRefund } from "../../../../lib/orders";
 import { recordEvent } from "../../../../lib/logging";
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   const rejected = await rejectUnlessAdmin(request);
   if (rejected) return rejected;
-  let payload: { id?: string; status?: string; courierName?: string; trackingNumber?: string; trackingUrl?: string; legalHold?: boolean };
+  let payload: TrackingEdits & { id?: string; status?: string; expectedStatus?: string; legalHold?: boolean };
   try {
     payload = await request.json() as typeof payload;
   } catch {
@@ -61,10 +62,12 @@ export async function PATCH(request: Request) {
   }
   if (!payload.status || !allowed.has(payload.status)) return Response.json({ error: "Invalid order update" }, { status: 400 });
 
-  const courierName = clean(payload.courierName, 100);
-  const trackingNumber = clean(payload.trackingNumber, 120);
-  const trackingUrl = clean(payload.trackingUrl, 500);
-  if (trackingUrl && !/^https:\/\//i.test(trackingUrl)) return Response.json({ error: "Tracking link must start with https://" }, { status: 400 });
+  if (payload.expectedStatus !== undefined && payload.expectedStatus !== order.status) {
+    return Response.json({ error: "Order status changed. Refresh and check the order before retrying." }, { status: 409 });
+  }
+  const validated = validateTrackingEdits(payload);
+  if ("error" in validated) return Response.json({ error: validated.error }, { status: 400 });
+  const { tracking } = validated;
   // Shipment details may be added after dispatch. The fulfilment status is
   // still protected by captured payment and the transition table below, while
   // customers see "Updating shortly" until the courier/AWB is entered.
@@ -84,38 +87,39 @@ export async function PATCH(request: Request) {
   }
 
   const status = payload.status as "paid" | "processing" | "shipped" | "delivered" | "cancelled";
-  await db
+  const [updated] = await db
     .update(orders)
     .set({
       status,
-      courierName,
-      trackingNumber,
-      trackingUrl,
-      legalHold: typeof payload.legalHold === "boolean" ? payload.legalHold : order.legalHold,
+      ...tracking,
+      legalHold: typeof payload.legalHold === "boolean" ? payload.legalHold : undefined,
       shippedAt: status === "shipped" ? sql`COALESCE(${orders.shippedAt}, CURRENT_TIMESTAMP)` : undefined,
       deliveredAt: status === "delivered" ? sql`COALESCE(${orders.deliveredAt}, CURRENT_TIMESTAMP)` : undefined,
       updatedAt: sql`CURRENT_TIMESTAMP`,
     })
-    .where(eq(orders.id, payload.id));
+    .where(and(eq(orders.id, order.id), eq(orders.status, order.status), eq(orders.paymentStatus, order.paymentStatus)));
+  if (!updated.affectedRows) {
+    return Response.json({ error: "Order status changed. Refresh and check the order before retrying." }, { status: 409 });
+  }
   if (typeof payload.legalHold === "boolean" && payload.legalHold !== order.legalHold) {
     const user = await currentUser();
     await recordEvent({ severity: "security", eventType: payload.legalHold ? "admin.order_legal_hold_enabled" : "admin.order_legal_hold_removed", actorId: user?.id, entityType: "order", entityId: order.id });
   }
-  return Response.json({ ok: true, status });
+  return Response.json({ ok: true, status, tracking });
 }
 
 export async function POST(request: Request) {
   const rejected = await rejectUnlessAdmin(request);
   if (rejected) return rejected;
-  let payload: { id?: string; action?: "resend_notification" | "reconcile_payment" | "refund"; reason?: string; restock?: boolean };
+  let payload: { id?: string; action?: "retry_notification" | "resend_notification" | "reconcile_payment" | "refund"; reason?: string; restock?: boolean };
   try {
     payload = await request.json() as typeof payload;
   } catch {
     return Response.json({ error: "Invalid order action" }, { status: 400 });
   }
   if (!payload.id || !payload.action) return Response.json({ error: "Invalid order action" }, { status: 400 });
-  if (payload.action === "resend_notification") {
-    const sent = await sendPaidOrderNotifications(payload.id, true);
+  if (payload.action === "retry_notification" || payload.action === "resend_notification") {
+    const sent = await sendPaidOrderNotifications(payload.id, payload.action === "resend_notification");
     return sent ? Response.json({ ok: true, status: "sent" }) : Response.json({ error: "Email notification could not be sent. Check the email integration settings.", status: "failed" }, { status: 503 });
   }
 

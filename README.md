@@ -119,3 +119,14 @@ development database can opt into the starter set once with
 Test on a separate database with sample orders and separate payment keys
 before deploying. The build runs migrations. Back up the intended database
 and permanent uploads before changing the production release.
+
+Phase 5 adds customer_notification_status through 0015_customer_notification.sql
+and sets the default for new orders to pending through
+0016_customer_notification_pending.sql. Historical NULL receipt states are
+preserved. The store alert and customer confirmation run independently for
+captured payments: customers can receive their confirmation even if the
+store mailbox is unavailable or not configured. A per-order database lock
+prevents simultaneous workers from delivering the same email. The admin retry button skips
+recipients already recorded as sent and does not replay historical receipts
+where the store alert was sent. Check both deliveries separately with test
+mailboxes before rollout.

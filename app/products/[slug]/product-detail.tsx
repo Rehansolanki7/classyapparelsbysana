@@ -28,7 +28,7 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
   const [wishlistBusy, setWishlistBusy] = useState(false);
   const [wishlistNotice, setWishlistNotice] = useState("");
   const [restockEmail, setRestockEmail] = useState("");
-  const [restockNotice, setRestockNotice] = useState("");
+  const [restockResult, setRestockResult] = useState<{ size: string; message: string } | null>(null);
   const [restockBusy, setRestockBusy] = useState(false);
   const [bagNotice, setBagNotice] = useState("");
   const [bagCount, setBagCount] = useState(0);
@@ -42,6 +42,7 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
   const availableVariants = product.variants.filter((variant) => variant.active && variant.stock > 0);
   const defaultVariant = availableVariants[0] ?? product.variants.find((variant) => variant.active);
   const effectiveSize = product.hasSizes ? size : defaultVariant?.size ?? "";
+  const restockNotice = restockResult?.size === effectiveSize ? restockResult.message : "";
   const selectedStock = product.variants.find((variant) => variant.active && variant.size === effectiveSize)?.stock ?? 0;
   const images = product.images.length ? product.images : ["/products/sea-mist-01.webp"];
   const image = galleryImageIndex(images, selectedPhoto);
@@ -116,14 +117,14 @@ export default function ProductDetail({ product, returnTo }: { product: CatalogP
   async function subscribeRestock(event: React.FormEvent) {
     event.preventDefault();
     setRestockBusy(true);
-    setRestockNotice("");
+    setRestockResult(null);
     const variantId = product.variants.find((variant) => variant.active && variant.size === effectiveSize)?.id ?? null;
     try {
       const response = await fetch("/api/restock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: restockEmail, productId: product.id, variantId }) });
       const result = await readJsonResponse<{ error?: string }>(response);
-      setRestockNotice(response.ok ? "You’re on the list. We’ll email when this size returns." : result.error || "We could not save that request.");
+      setRestockResult({ size: effectiveSize, message: response.ok ? `We’ll email when ${product.name} (${effectiveSize}) returns.` : result.error || "We could not save that request." });
     } catch {
-      setRestockNotice("We could not save that request. Check your connection and try again.");
+      setRestockResult({ size: effectiveSize, message: "We could not save that request. Check your connection and try again." });
     } finally {
       setRestockBusy(false);
     }
