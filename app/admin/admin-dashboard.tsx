@@ -341,6 +341,7 @@ export default function AdminDashboard({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [orderFilter, setOrderFilter] = useState<OrderFilter>("to_pack");
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [orderSearch, setOrderSearch] = useState("");
   const [orderLimit, setOrderLimit] = useState(DEFAULT_ADMIN_ORDER_LIMIT);
   const [orderLimitInput, setOrderLimitInput] = useState(String(DEFAULT_ADMIN_ORDER_LIMIT));
@@ -406,6 +407,8 @@ export default function AdminDashboard({
   const orderViewKey = [orderFilter, normalizedOrderSearch, orderFrom, orderTo].join("|");
   const shownOrderCount = orderPage.key === orderViewKey ? orderPage.shown : ADMIN_ORDER_PAGE_SIZE;
   const shownOrders = visibleOrders.slice(0, shownOrderCount);
+  // Keep showing the selected order after a status change moves it out of the current filter.
+  const selectedOrder = orders.find((order) => order.id === selectedOrderId);
   const normalizedActivitySearch = activitySearch.trim().toLowerCase();
   const visibleActivities = initialEvents.filter((event) => {
     if (activityCategoryFilter !== "all" && activityCategory(event) !== activityCategoryFilter) return false;
@@ -464,8 +467,12 @@ export default function AdminDashboard({
   }
 
   function changeTab(nextTab: Tab) {
-    if (nextTab === tab) return true;
+    if (nextTab === tab) {
+      if (nextTab === "orders" && selectedOrderId) closeOrderDetail();
+      return true;
+    }
     if (!confirmDiscardChanges()) return false;
+    setSelectedOrderId(null);
     setTab(nextTab);
     return true;
   }
@@ -496,8 +503,9 @@ export default function AdminDashboard({
   }
 
   function viewPaidOrders() {
+    if (!changeTab("orders")) return false;
     setOrderFilter("to_pack");
-    return changeTab("orders");
+    return true;
   }
 
   function updateProduct(field: ProductField, update: (product: CatalogProduct) => CatalogProduct) {
@@ -901,6 +909,22 @@ export default function AdminDashboard({
     }
     setBusy(false);
   });
+
+  function showOrderDetail(id: string) {
+    setSelectedOrderId(id);
+    window.requestAnimationFrame(() => document.getElementById("selected-order-heading")?.focus());
+  }
+
+  function closeOrderDetail() {
+    const previousId = selectedOrderId;
+    setSelectedOrderId(null);
+    // The order may have moved to a different status while open. In that case
+    // the filter is the nearest useful focus target on return.
+    window.requestAnimationFrame(() => {
+      const row = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-order-record]")).find((button) => button.dataset.orderRecord === previousId);
+      (row ?? document.querySelector<HTMLButtonElement>(".order-filter-tabs button[aria-pressed='true']"))?.focus();
+    });
+  }
 
   function updateOrderDraft(id: string, patch: Partial<OrderItem>) {
     setOrders((current) => current.map((order) => order.id === id ? { ...order, ...patch } : order));
@@ -1331,22 +1355,30 @@ export default function AdminDashboard({
         {tab === "instagram" && <div className="instagram-admin"><div className="integration-banner"><div className="instagram-icon">◎</div><div><p className="kicker">Instagram import</p><h2>Turn posts into polished product drafts.</h2><p>Sync the latest posts, review each one, then add price, sizes and inventory before anything appears publicly.</p></div><button className="button button-dark" onClick={syncInstagram} disabled={busy}>{busy ? "Syncing…" : "Sync latest posts"}</button></div>{pendingImports.length === 0 ? <div className="admin-empty"><span>◎</span><h2>Your review queue is clear</h2><p>Connect the Instagram token in Integrations, then sync. New posts stay private until you approve them.</p><button className="text-link" onClick={() => changeTab("settings")}>Check integration setup →</button></div> : <div className="import-grid">{pendingImports.map((item) => <article key={item.id}><div className="import-image"><img src={item.imageUrl} alt="Instagram import preview" loading="lazy" decoding="async" /><span>Pending review</span></div><div className="import-copy"><small>{shortDate(item.publishedAt)}</small><p>{item.caption || "No caption"}</p><div><button className="button button-dark" onClick={() => reviewImport(item.id, "create_draft")} disabled={busy}>Create product draft</button><button className="text-link" onClick={() => reviewImport(item.id, "ignore")} disabled={busy}>Ignore</button></div></div></article>)}</div>}</div>}
 
         {tab === "orders" && <div className="orders-admin">
+          {selectedOrder ? (() => {
+              const order = selectedOrder;
+              const fulfilable = isFulfillableOrder(order);
+              const whatsappUrl = customerWhatsappUrl(order.phone);
+              const nextAction = order.status === "paid" || order.status === "processing" ? "Mark shipped" : order.status === "shipped" ? "Mark delivered" : "";
+              return <div className="order-detail-view"><button type="button" className="button button-outline order-back" aria-label="Back to orders" onClick={closeOrderDetail} disabled={busy}>← Back to orders</button><article className={`fulfilment-order-card${fulfilable ? "" : " payment-review"}`} key={order.id}>
+                <header><div><p className="kicker">{shortDate(order.createdAt)}</p><h2 id="selected-order-heading" tabIndex={-1}>{order.orderNumber}</h2></div><strong>{rupees(order.totalPaise / 100)}</strong><span className={`status-pill ${order.status}`}>{order.status.replace("_", " ")}</span></header>
+                {fulfilable ? <>
+                  <div className="order-next-step">
+                    <div><p className="kicker">Next step</p><h3>{order.status === "paid" ? "Start packing" : order.status === "processing" ? "Ready to dispatch?" : order.status === "shipped" ? "Confirm delivery" : "Order complete"}</h3><p>{order.status === "paid" ? "Check items, sizes and quantities before preparing the parcel." : order.status === "processing" ? "Confirm the parcel has been handed to the courier." : order.status === "shipped" ? "Mark delivered when the customer has received the parcel." : "Tracking details remain in the customer view."}</p></div>
+                    {order.status === "paid" ? <button type="button" className="button button-dark" aria-label={`Start packing: ${order.orderNumber}`} onClick={() => saveOrder(order, "processing", "Order moved to packing.")} disabled={busy}>Start packing</button> : nextAction && <button type="button" className="button button-dark" aria-label={`${nextAction}: ${order.orderNumber}`} onClick={() => advanceOrder(order)} disabled={busy}>{nextAction}</button>}
+                  </div>
+                  <div className="fulfilment-order-grid">
+                    <section className="order-items-summary"><p className="kicker">Pack these items</p>{order.items.length ? order.items.map((item, index) => <div key={`${item.productName}-${item.size}-${index}`}><strong>{item.quantity} × {item.productName}</strong><span>Size {item.size}</span></div>) : <p>Line items are unavailable. Do not dispatch before checking the customer order record.</p>}</section>
+                    <section className="order-customer-details"><p className="kicker">Delivery to</p><h4>{order.customerName}</h4><a href={`tel:${order.phone}`}>{order.phone}</a><a href={`mailto:${order.email}`}>{order.email}</a><p>{deliveryAddress(order)}</p>{order.customerNote && <div className="order-customer-note"><strong>Note for Sana</strong><p>{order.customerNote}</p></div>}<div><button type="button" className="button button-outline" aria-label={`Copy delivery details: ${order.orderNumber}`} onClick={() => copyDeliveryDetails(order)}>Copy delivery details</button>{whatsappUrl && <a className="text-link" href={whatsappUrl} target="_blank" rel="noreferrer">WhatsApp customer ↗</a>}</div></section>
+                    <section className="order-fulfilment-actions"><p className="kicker">Fulfilment</p><h4>{order.status === "paid" ? "Ready to pack" : order.status === "processing" ? "Packing in progress" : order.status === "shipped" ? "On its way" : "Delivered"}</h4>{order.status !== "delivered" && <><label><span>Courier <small>optional for now</small></span><input disabled={busy} value={order.courierName} onChange={(event) => updateOrderDraft(order.id, { courierName: event.target.value })} placeholder="Delhivery, Blue Dart…" /></label><label><span>Tracking number / AWB <small>can be added later</small></span><input disabled={busy} value={order.trackingNumber} onChange={(event) => updateOrderDraft(order.id, { trackingNumber: event.target.value })} placeholder="Shipment reference" /></label><label><span>Tracking link <small>optional</small></span><input type="url" disabled={busy} value={order.trackingUrl} onChange={(event) => updateOrderDraft(order.id, { trackingUrl: event.target.value })} placeholder="https://…" /></label><p className="order-tracking-hint">You can mark the order shipped now and add tracking details when the courier confirms the shipment.</p><div className="order-action-buttons"><button className="button button-outline" aria-label={`Save tracking: ${order.orderNumber}`} onClick={() => saveOrder(order, order.status, "Tracking details saved.")} disabled={busy}>Save tracking</button>{order.status === "paid" && <button type="button" className="button button-outline" aria-label={`Mark shipped: ${order.orderNumber}`} onClick={() => advanceOrder(order)} disabled={busy}>Mark shipped directly</button>}</div></>}{order.status === "delivered" && <p className="order-complete-note">This order is complete. Tracking details remain in the customer view.</p>}</section>
+                  </div>
+                  <footer className="fulfilment-order-footer"><span>Payment confirmed</span><span className={`status-pill ${order.adminNotificationStatus}`}>Email {order.adminNotificationStatus.replace("_", " ")}</span>{order.adminNotificationStatus !== "sent" && <button type="button" className="text-link" aria-label={`Retry order email: ${order.orderNumber}`} onClick={() => resendOrderAlert(order.id)} disabled={busy}>Retry order email</button>}<a href={`/track-order?order=${encodeURIComponent(order.orderNumber)}`} target="_blank" rel="noreferrer">Customer view ↗</a><details><summary>More controls</summary><label className="feature-toggle"><input type="checkbox" checked={order.legalHold} onChange={(event) => changeLegalHold(order, event.target.checked)} disabled={busy} /><span>Legal hold</span></label>{(order.status === "paid" || order.status === "processing") && <button type="button" className="text-link refund-action" aria-label={`Cancel & refund order: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Cancel & refund order</button>}</details></footer>
+                </> : <section className="order-payment-review"><p className="kicker">Not a shipping order</p><h4>{order.status === "refund_pending" ? "Refund in progress" : order.paymentStatus === "refunded" ? "Refunded" : "Payment has not been captured"}</h4><p>{order.status === "refund_pending" ? "Do not pack or dispatch this order. It remains here only until Razorpay confirms the full refund." : order.paymentStatus === "refunded" ? "This payment was refunded and cannot enter fulfilment." : "This payment attempt cannot enter packing or shipping. Canceled attempts have their delivery data cleared automatically."}</p><div>{order.razorpayOrderId && !["captured", "refunded"].includes(order.paymentStatus) && <button type="button" className="button button-outline" aria-label={`Check Razorpay again: ${order.orderNumber}`} onClick={() => reconcileOrder(order.id)} disabled={busy}>Check Razorpay again</button>}{order.paymentStatus === "captured" && <button type="button" className="button button-outline" aria-label={`Retry full refund: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Retry full refund</button>}<details><summary>Payment reference</summary><p>Payment: {order.paymentStatus.replace("_", " ")} · Fulfilment: {order.status.replace("_", " ")}</p></details></div></section>}
+              </article></div>;
+          })() : <>
           <section className="orders-workspace-intro">
-            <div><p className="kicker">Fulfilment workspace</p><h2>Prepare paid orders without the clutter.</h2><p>Only payments confirmed as captured can enter packing or shipping. Payment attempts and refunds stay separate in Payment review.</p></div>
-            <label className="orders-search"><span>Find an order</span><input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Order number, customer, phone, PIN or item" /></label>
-            <fieldset className="order-date-filter"><legend>Order date (India time)</legend><label><span>From</span><input type="date" value={orderFrom} max={orderTo || undefined} onChange={(event) => setOrderFrom(event.target.value)} /></label><label><span>To</span><input type="date" value={orderTo} min={orderFrom || undefined} onChange={(event) => setOrderTo(event.target.value)} /></label><button type="button" className="text-link" onClick={() => { setOrderFrom(""); setOrderTo(""); }} disabled={!orderFrom && !orderTo}>Clear dates</button>{orderFrom && orderTo && orderFrom > orderTo && <p role="alert">&ldquo;From&rdquo; must be on or before &ldquo;To&rdquo;.</p>}</fieldset>
-            <div className="order-list-controls">
-              <form className="order-limit-form" onSubmit={(event) => { event.preventDefault(); void loadOrders(); }}>
-                <label><span>Latest orders to load (1–{MAX_ADMIN_ORDER_LIMIT})</span><input type="number" min="1" max={MAX_ADMIN_ORDER_LIMIT} step="1" required value={orderLimitInput} onChange={(event) => setOrderLimitInput(event.target.value)} disabled={busy} /></label>
-                <button type="submit" className="button button-outline" disabled={busy}>Apply</button>
-              </form>
-              <div className="order-export-buttons">
-                <button type="button" className="button button-outline" onClick={() => void downloadOrders("filtered")} disabled={busy || exportScope !== null}>{exportScope === "filtered" ? "Downloading…" : "Download filtered CSV"}</button>
-                <button type="button" className="button button-outline" onClick={() => void downloadOrders("all")} disabled={busy || exportScope !== null}>{exportScope === "all" ? "Downloading…" : "Download all CSV"}</button>
-              </div>
-              <small>Showing {orders.length} of the latest {orderLimit} orders. Filters, search and dates apply to loaded orders; CSV downloads include all matching stored orders. The limit resets on reload.</small>
-              {orders.length >= orderLimit && <p className="order-cap-note" role="note">This list stops at the latest {orderLimit} orders, so older orders are not loaded and the date filter cannot find them. To search further back, raise the limit and press Apply.</p>}
-            </div>
+            <div><p className="kicker">Fulfilment workspace</p><h2>Prepare paid orders</h2><p>Pack and ship captured payments only. Payment attempts and refunds stay in Payment review.</p></div>
+            <label className="orders-search"><span>Find an order</span><input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Order, customer or item" /></label>
             <div className="order-filter-tabs" role="group" aria-label="Order filters">
               {([
                 ["to_pack", "To pack"],
@@ -1357,26 +1389,44 @@ export default function AdminDashboard({
                 ["payment_review", "Payment review"],
               ] as Array<[OrderFilter, string]>).map(([filter, label]) => <button key={filter} type="button" className={orderFilter === filter ? "active" : ""} aria-pressed={orderFilter === filter} onClick={() => setOrderFilter(filter)}><span>{label}</span><b>{orderFilterCounts[filter]}</b></button>)}
             </div>
+            <details className="order-filter-details">
+              <summary><span>Dates, loading limit &amp; CSV downloads</span>{(orderFrom || orderTo) && <span className="order-date-indicator">Date filter active</span>}</summary>
+              <div className="order-filter-details-body">
+                <fieldset className="order-date-filter"><legend>Order date (India time)</legend><label><span>From</span><input type="date" value={orderFrom} max={orderTo || undefined} onChange={(event) => setOrderFrom(event.target.value)} /></label><label><span>To</span><input type="date" value={orderTo} min={orderFrom || undefined} onChange={(event) => setOrderTo(event.target.value)} /></label><button type="button" className="text-link" onClick={() => { setOrderFrom(""); setOrderTo(""); }} disabled={!orderFrom && !orderTo}>Clear dates</button>{orderFrom && orderTo && orderFrom > orderTo && <p role="alert">&ldquo;From&rdquo; must be on or before &ldquo;To&rdquo;.</p>}</fieldset>
+                <div className="order-list-controls">
+                  <form className="order-limit-form" onSubmit={(event) => { event.preventDefault(); void loadOrders(); }}>
+                <label><span>Latest orders to load (1–{MAX_ADMIN_ORDER_LIMIT})</span><input type="number" min="1" max={MAX_ADMIN_ORDER_LIMIT} step="1" required value={orderLimitInput} onChange={(event) => setOrderLimitInput(event.target.value)} disabled={busy} /></label>
+                <button type="submit" className="button button-outline" disabled={busy}>Apply</button>
+              </form>
+              <div className="order-export-buttons">
+                <button type="button" className="button button-outline" onClick={() => void downloadOrders("filtered")} disabled={busy || exportScope !== null}>{exportScope === "filtered" ? "Downloading…" : "Download filtered CSV"}</button>
+                <button type="button" className="button button-outline" onClick={() => void downloadOrders("all")} disabled={busy || exportScope !== null}>{exportScope === "all" ? "Downloading…" : "Download all CSV"}</button>
+              </div>
+            </div>
+              </div>
+            </details>
+            <div className="order-loaded-summary">
+              <small>Showing {orders.length} of the latest {orderLimit} orders. Filters, search and dates apply to loaded orders; CSV downloads include all matching stored orders. The limit resets on reload.</small>
+              {orders.length >= orderLimit && <p className="order-cap-note" role="note">This list stops at the latest {orderLimit} orders, so older orders are not loaded and the date filter cannot find them. To search further back, raise the limit and press Apply.</p>}
+            </div>
           </section>
-          {orders.length === 0 ? <div className="admin-empty"><span>□</span><h2>No paid orders yet</h2><p>Captured payments will appear here, ready to prepare for delivery.</p></div> : visibleOrders.length === 0 ? <div className="admin-empty"><span>⌕</span><h2>Nothing matches this view</h2><p>Try another order filter or clear the search.</p></div> : <div className="fulfilment-order-list">
+          {orders.length === 0 ? <div className="admin-empty"><span aria-hidden="true">□</span><h2>No paid orders yet</h2><p>Captured payments will appear here, ready to prepare for delivery.</p></div> : visibleOrders.length === 0 ? <div className="admin-empty"><span aria-hidden="true">⌕</span><h2>Nothing matches this view</h2><p>Try another order filter or clear the search.</p></div> : <div className="order-record-list">
+            <div className="order-record-head" aria-hidden="true"><span>Order</span><span>Amount</span><span>{orderFilter === "payment_review" ? "Payment review" : "Items"}</span><span>Status</span><span /></div>
             {shownOrders.map((order) => {
               const fulfilable = isFulfillableOrder(order);
-              const whatsappUrl = customerWhatsappUrl(order.phone);
-                    const nextAction = order.status === "paid" || order.status === "processing" ? "Mark shipped" : order.status === "shipped" ? "Mark delivered" : "";
-              return <article className={`fulfilment-order-card${fulfilable ? "" : " payment-review"}`} key={order.id}>
-                <header><div><p className="kicker">{shortDate(order.createdAt)}</p><h3>{order.orderNumber}</h3></div><strong>{rupees(order.totalPaise / 100)}</strong><span className={`status-pill ${order.status}`}>{order.status.replace("_", " ")}</span></header>
-                {fulfilable ? <>
-                  <div className="fulfilment-order-grid">
-                    <section className="order-customer-details"><p className="kicker">Delivery to</p><h4>{order.customerName}</h4><a href={`tel:${order.phone}`}>{order.phone}</a><a href={`mailto:${order.email}`}>{order.email}</a><p>{deliveryAddress(order)}</p>{order.customerNote && <div className="order-customer-note"><strong>Note for Sana</strong><p>{order.customerNote}</p></div>}<div><button type="button" className="button button-outline" aria-label={`Copy delivery details: ${order.orderNumber}`} onClick={() => copyDeliveryDetails(order)}>Copy delivery details</button>{whatsappUrl && <a className="text-link" href={whatsappUrl} target="_blank" rel="noreferrer">WhatsApp customer ↗</a>}</div></section>
-                    <section className="order-items-summary"><p className="kicker">Pack these items</p>{order.items.length ? order.items.map((item, index) => <div key={`${item.productName}-${item.size}-${index}`}><strong>{item.quantity} × {item.productName}</strong><span>Size {item.size}</span></div>) : <p>Line items are unavailable. Do not dispatch before checking the customer order record.</p>}</section>
-                    <section className="order-fulfilment-actions"><p className="kicker">Fulfilment</p><h4>{order.status === "paid" ? "Ready to pack" : order.status === "processing" ? "Packing in progress" : order.status === "shipped" ? "On its way" : "Delivered"}</h4>{order.status !== "delivered" && <><label><span>Courier <small>optional for now</small></span><input value={order.courierName} onChange={(event) => updateOrderDraft(order.id, { courierName: event.target.value })} placeholder="Delhivery, Blue Dart…" /></label><label><span>Tracking number / AWB <small>can be added later</small></span><input value={order.trackingNumber} onChange={(event) => updateOrderDraft(order.id, { trackingNumber: event.target.value })} placeholder="Shipment reference" /></label><label><span>Tracking link <small>optional</small></span><input type="url" value={order.trackingUrl} onChange={(event) => updateOrderDraft(order.id, { trackingUrl: event.target.value })} placeholder="https://…" /></label><p className="order-tracking-hint">You can mark the order shipped now and add tracking details when the courier confirms the shipment.</p><div className="order-action-buttons"><button className="button button-outline" aria-label={`Save tracking: ${order.orderNumber}`} onClick={() => saveOrder(order, order.status, "Tracking details saved.")} disabled={busy}>Save tracking</button>{order.status === "paid" && <button className="button button-outline" aria-label={`Start packing: ${order.orderNumber}`} onClick={() => saveOrder(order, "processing", "Order moved to packing.")} disabled={busy}>Start packing</button>}{nextAction && <button className="button button-dark" aria-label={`${nextAction}: ${order.orderNumber}`} onClick={() => advanceOrder(order)} disabled={busy}>{nextAction}</button>}</div></>}{order.status === "delivered" && <p className="order-complete-note">This order is complete. Tracking details remain in the customer view.</p>}</section>
-                  </div>
-                  <footer className="fulfilment-order-footer"><span>Payment confirmed</span><span className={`status-pill ${order.adminNotificationStatus}`}>Email {order.adminNotificationStatus.replace("_", " ")}</span>{order.adminNotificationStatus !== "sent" && <button type="button" className="text-link" aria-label={`Retry order email: ${order.orderNumber}`} onClick={() => resendOrderAlert(order.id)} disabled={busy}>Retry order email</button>}{(order.status === "paid" || order.status === "processing") && <button type="button" className="text-link refund-action" aria-label={`Cancel & refund order: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Cancel & refund order</button>}<a href={`/track-order?order=${encodeURIComponent(order.orderNumber)}`} target="_blank" rel="noreferrer">Customer view ↗</a><details><summary>More controls</summary><label className="feature-toggle"><input type="checkbox" checked={order.legalHold} onChange={(event) => changeLegalHold(order, event.target.checked)} disabled={busy} /><span>Legal hold</span></label></details></footer>
-                </> : <section className="order-payment-review"><p className="kicker">Not a shipping order</p><h4>{order.status === "refund_pending" ? "Refund in progress" : order.paymentStatus === "refunded" ? "Refunded" : "Payment has not been captured"}</h4><p>{order.status === "refund_pending" ? "Do not pack or dispatch this order. It remains here only until Razorpay confirms the full refund." : order.paymentStatus === "refunded" ? "This payment was refunded and cannot enter fulfilment." : "This payment attempt cannot enter packing or shipping. Canceled attempts have their delivery data cleared automatically."}</p><div>{order.razorpayOrderId && !["captured", "refunded"].includes(order.paymentStatus) && <button type="button" className="button button-outline" aria-label={`Check Razorpay again: ${order.orderNumber}`} onClick={() => reconcileOrder(order.id)} disabled={busy}>Check Razorpay again</button>}{order.paymentStatus === "captured" && <button type="button" className="button button-outline" aria-label={`Retry full refund: ${order.orderNumber}`} onClick={() => refundOrder(order.id)} disabled={busy}>Retry full refund</button>}<details><summary>Payment reference</summary><p>Payment: {order.paymentStatus.replace("_", " ")} · Fulfilment: {order.status.replace("_", " ")}</p></details></div></section>}
-              </article>;
+              const statusLabel = fulfilable ? ({ paid: "To pack", processing: "Packing", shipped: "Shipped", delivered: "Delivered" }[order.status] ?? order.status.replaceAll("_", " ")) : order.status === "refund_pending" ? "Refund in progress" : order.paymentStatus === "refunded" ? "Refunded" : "Payment review";
+              const firstItem = order.items[0];
+              return <button key={order.id} type="button" className="order-record" data-order-record={order.id} disabled={busy} onClick={() => showOrderDetail(order.id)}>
+                <span className="sr-only">View order </span><span className="order-record-identity"><strong>{order.orderNumber}</strong><small>{fulfilable && order.customerName ? order.customerName + " · " : ""}{shortDate(order.createdAt)}</small></span>
+                <span className="order-record-amount">{rupees(order.totalPaise / 100)}</span>
+                <span className="order-record-items">{fulfilable ? firstItem ? <>{firstItem.quantity} × {firstItem.productName} · Size {firstItem.size}{order.items.length > 1 && <small>+ {order.items.length - 1} more item{order.items.length > 2 ? "s" : ""}</small>}</> : "Line items unavailable" : "Not a shipping order"}</span>
+                <span className={`status-pill ${fulfilable ? order.status : "pending"}`}>{statusLabel}</span>
+                <span className="order-record-open" aria-hidden="true">›</span>
+              </button>;
             })}
           </div>}
           {visibleOrders.length > 0 && <div className="order-list-footer"><p>Showing {shownOrders.length} of {visibleOrders.length} orders</p>{shownOrders.length < visibleOrders.length && <button type="button" className="button button-outline" onClick={() => setOrderPage({ key: orderViewKey, shown: shownOrderCount + ADMIN_ORDER_PAGE_SIZE })}>Show more</button>}</div>}
+          </>}
         </div>}
 
         {tab === "coupons" && <div className="coupon-admin-layout">
