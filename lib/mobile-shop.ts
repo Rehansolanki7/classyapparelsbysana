@@ -29,3 +29,13 @@ export function shopProductHref(slug: string, returnTo: string): string {
 export function hasAvailableSize(variants: Array<{ size: string; active: boolean; stock: number }>, requestedSize: string): boolean {
   return variants.some((variant) => variant.active && variant.stock > 0 && variant.size === requestedSize);
 }
+
+export function gallerySwipeStep(dx: number, dy: number) {
+  if (Math.abs(dx) <= 40 || Math.abs(dx) <= Math.abs(dy)) return 0;
+  return dx < 0 ? 1 : -1;
+}
+
+// Keep the same photo when the catalogue reorders it, or use the new first photo.
+export function galleryImageIndex(images: readonly string[], selectedPhoto: string | null) {
+  return selectedPhoto === null ? 0 : Math.max(0, images.indexOf(selectedPhoto));
+}
