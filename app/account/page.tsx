@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { getDb } from "../../db";
 import { addresses, orderItems, orders, users } from "../../db/schema";
@@ -34,7 +34,14 @@ export default async function AccountPage() {
       db.select().from(addresses).where(eq(addresses.userId, user.id)).orderBy(desc(addresses.isDefault), desc(addresses.createdAt)),
       db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, user.id)).limit(1),
     ]);
-    history = await Promise.all(rows.map(async (order) => ({ order, items: await db.select().from(orderItems).where(eq(orderItems.orderId, order.id)) })));
+    const lines = rows.length ? await db.select().from(orderItems).where(inArray(orderItems.orderId, rows.map(row => row.id))) : [];
+    const grouped = new Map<string, typeof lines>();
+    for (const line of lines) {
+      const items = grouped.get(line.orderId) ?? [];
+      items.push(line);
+      grouped.set(line.orderId, items);
+    }
+    history = rows.map(order => ({ order, items: grouped.get(order.id) ?? [] }));
     savedAddresses = addressRows;
     hasPassword = Boolean(storedUser[0]?.passwordHash);
   } catch { unavailable = true; }
