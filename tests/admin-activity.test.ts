@@ -20,12 +20,14 @@ test("admin activity is a dedicated, searchable and filterable workspace", async
 });
 
 test("admin overview surfaces active products that need restocking", async () => {
-  const [dashboard, panel] = await Promise.all([
+  const [dashboard, panel, discovery] = await Promise.all([
     readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/admin/admin-notifications-panel.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/admin/admin-catalogue-discovery.ts", import.meta.url), "utf8"),
   ]);
-  assert.match(dashboard, /LOW_STOCK_THRESHOLD = 5/);
-  assert.match(dashboard, /lowStockProducts/);
+  assert.match(discovery, /LOW_STOCK_THRESHOLD = 5/);
+  assert.match(dashboard, /lowStockProducts = products\.filter\(isLowStockProduct\)/);
+  assert.match(dashboard, /showProductQueue\("low_stock"\)/);
   assert.match(panel, /admin-notification-panel/);
   assert.match(panel, /admin-notification-icon stock/);
   assert.match(dashboard, /openProduct\(product\.id\)/);
@@ -56,7 +58,8 @@ test("notification bell says what it counts and its panel id always exists for a
 test("admin product rows open the selected product editor", async () => {
   const dashboard = await readFile(new URL("../app/admin/admin-dashboard.tsx", import.meta.url), "utf8");
   assert.match(dashboard, /function openProduct\(id: string\)/);
-  assert.match(dashboard, /className="attention-row" key=\{product\.id\} onClick=\{\(\) => openProduct\(product\.id\)\}/);
+  assert.match(dashboard, /onClick=\{\(\) => selectProduct\(product\.id\)\}/);
+  assert.match(dashboard, /function selectProduct\(id: string\)[\s\S]*?openProduct\(id\)/);
   assert.match(dashboard, /setTab\("products"\)/);
 });
 
