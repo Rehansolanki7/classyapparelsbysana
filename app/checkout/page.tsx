@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import CheckoutClient, { type CheckoutSelection } from "./checkout-client";
 import { getDb } from "../../db";
-import { addresses } from "../../db/schema";
-import { getAllProducts } from "../../lib/catalog";
+import { addresses, orders } from "../../db/schema";
+import { getStorefrontProducts } from "../../lib/catalog";
 import { currentUser } from "../../lib/auth";
 import Link from "next/link";
 import BrandLogo from "../components/brand-logo";
+import { ORDER_NUMBER_PATTERN } from "../../lib/order-number";
 
 export const dynamic = "force-dynamic";
 
@@ -31,13 +32,31 @@ function requestedCart(value: string | undefined): CheckoutSelection[] {
   }
 }
 
+function cartNeedsReview(value: string | undefined, products: Awaited<ReturnType<typeof getStorefrontProducts>>) {
+  if (!value || value.length > 5000) return false;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return true;
+    if (parsed.length > 10) return true;
+    return parsed.some((entry: unknown) => {
+      if (!entry || typeof entry !== "object") return true;
+      const item = entry as { productId?: unknown; size?: unknown; quantity?: unknown };
+      if (typeof item.productId !== "string" || typeof item.size !== "string") return true;
+      const product = products.find((candidate) => candidate.id === item.productId);
+      const variant = product?.variants.find((candidate) => candidate.active && candidate.size === item.size);
+      const quantity = Number(item.quantity);
+      return !variant || variant.stock <= 0 || !Number.isFinite(quantity) || quantity < 1 || quantity > Math.min(5, variant.stock);
+    });
+  } catch { return true; }
+}
+
 export default async function CheckoutPage({
   searchParams,
 }: {
-  searchParams: Promise<{ product?: string; size?: string; qty?: string; cart?: string }>;
+  searchParams: Promise<{ product?: string; size?: string; qty?: string; cart?: string; pending?: string }>;
 }) {
   const params = await searchParams;
-  const [catalog, user] = await Promise.all([getAllProducts(), currentUser()]);
+  const [catalog, user] = await Promise.all([getStorefrontProducts(), currentUser()]);
   const products = catalog.filter((product) => product.status === "active");
   let savedAddresses: Array<{ id: string; label: string; recipientName: string; phone: string; addressLine1: string; addressLine2: string; city: string; state: string; countryCode: string; postalCode: string; isDefault: boolean }> = [];
   if (user && !user.adminAuthenticated) {
@@ -69,7 +88,35 @@ export default async function CheckoutPage({
     }
   }
 
-  if (!selections.length) {
+  const initialCustomer = user && !user.adminAuthenticated ? { name: user.name, email: user.email } : undefined;
+  const pending = typeof params.pending === "string" && ORDER_NUMBER_PATTERN.test(params.pending.toUpperCase())
+    ? params.pending.toUpperCase() : undefined;
+  if (pending && initialCustomer) {
+    let order;
+    try {
+      [order] = await getDb().select({ status: orders.status, payment: orders.paymentStatus })
+        .from(orders).where(and(eq(orders.email, initialCustomer.email), eq(orders.orderNumber, pending))).limit(1);
+    } catch {
+      return <main className="checkout-shell checkout-success">
+        <h1>We couldn’t check your order yet.</h1>
+        <p>Please check the status of {pending} before trying to pay again.</p>
+        <Link className="button button-dark" href={`/track-order?order=${pending}`}>Track order</Link>
+      </main>;
+    }
+    if (order) {
+      const pendingOrderStatus = order.status === "refund_pending" || order.status === "refunded" ? "refund"
+        : order.payment === "captured" ? "confirmed" : "pending";
+      return <CheckoutClient products={[]} initialItems={[]} initialCustomer={initialCustomer} savedAddresses={savedAddresses}
+        pendingOrderNumber={pending} pendingOrderStatus={pendingOrderStatus} />;
+    }
+    return <main className="checkout-shell checkout-success">
+      <h1>We couldn’t find this order in your account.</h1>
+      <p>Check the order number and the email used at checkout before trying to pay again.</p>
+      <Link className="button button-dark" href="/account">View my orders</Link>
+    </main>;
+  }
+
+  if (!selections.length && !pending) {
     return <main className="checkout-shell checkout-success checkout-empty">
       <BrandLogo variant="stacked" className="checkout-success-brand" priority />
       <p className="kicker">Your bag</p>
@@ -79,9 +126,9 @@ export default async function CheckoutPage({
     </main>;
   }
 
-  const initialCustomer = user && !user.adminAuthenticated ? { name: user.name, email: user.email } : undefined;
   if (!initialCustomer) {
     const query = new URLSearchParams();
+    if (pending) query.set("pending", pending);
     if (params.cart) query.set("cart", params.cart);
     if (params.product) query.set("product", params.product);
     if (params.size) query.set("size", params.size);
@@ -90,7 +137,7 @@ export default async function CheckoutPage({
     return <main className="checkout-shell checkout-success">
       <BrandLogo variant="stacked" className="checkout-success-brand" priority />
       <p className="kicker">Secure checkout</p>
-      <h1>Sign in before adding a delivery address.</h1>
+      <h1>{pending ? "Sign in to check your order." : "Sign in before adding a delivery address."}</h1>
       <p>Create an account if you are new. This keeps your address, order history and payment confirmation safely linked to you.</p>
       <div className="checkout-success-actions">
         <Link className="button button-dark" href={`/login?return_to=${encodeURIComponent(returnTo)}`}>Sign in</Link>
@@ -99,5 +146,5 @@ export default async function CheckoutPage({
       </div>
     </main>;
   }
-  return <CheckoutClient products={products} initialItems={selections} initialCustomer={initialCustomer} savedAddresses={savedAddresses} />;
+  return <CheckoutClient products={products} initialItems={selections} initialCustomer={initialCustomer} savedAddresses={savedAddresses} fromBag={Boolean(params.cart)} initialReviewNeeded={Boolean(params.cart && cartNeedsReview(params.cart, products))} />;
 }

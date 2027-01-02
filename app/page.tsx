@@ -2,7 +2,7 @@ import Link from "next/link";
 import Storefront from "./storefront";
 import BrandLogo from "./components/brand-logo";
 import { whatsappHref } from "../lib/whatsapp";
-import { getAllProducts } from "../lib/catalog";
+import { getStorefrontProducts } from "../lib/catalog";
 import { getManagedCategories } from "../lib/categories";
 import { getStorefrontSettings } from "../lib/storefront-settings";
 
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ account_deleted?: string }> }) {
   const params = await searchParams;
-  const [catalog, settings, categories] = await Promise.all([getAllProducts(), getStorefrontSettings(), getManagedCategories()]);
+  const [catalog, settings, categories] = await Promise.all([getStorefrontProducts(), getStorefrontSettings(), getManagedCategories()]);
   const products = catalog.filter((item) => item.status === "active");
   const product = products.find((item) => item.id === settings.featuredProductId) ?? products.find((item) => item.featured) ?? products[0];
   if (!product) {

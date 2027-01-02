@@ -123,7 +123,7 @@ export async function finalizeCapturedOrder(orderId: string, paymentId: string, 
       // this order's reservation into stock. Release that reservation now: a
       // captured order waiting for a refund must never make a size look sold
       // out forever.
-      if (currentOrder?.status === "pending_payment") {
+      if (currentOrder?.status === "pending_payment" || currentOrder?.status === "payment_failed") {
         const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
         for (const item of items) {
           await tx
@@ -211,6 +211,8 @@ export async function cancelPendingOrderAndRelease(orderId: string, failed = fal
 export async function restoreOrderStockOnce(orderId: string) {
   const db = getDb();
   return db.transaction(async (tx) => {
+    const [order] = await tx.select({ paymentStatus: orders.paymentStatus, restockRequested: orders.restockRequested }).from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order || order.paymentStatus !== "refunded" || !order.restockRequested) return false;
     const claimed = await tx
       .update(orders)
       .set({ stockRestoredAt: sql`CURRENT_TIMESTAMP`, updatedAt: sql`CURRENT_TIMESTAMP` })
@@ -222,6 +224,52 @@ export async function restoreOrderStockOnce(orderId: string) {
         .update(productVariants)
         .set({ stock: sql`${productVariants.stock} + ${item.quantity}` })
         .where(eq(productVariants.id, item.variantId));
+    }
+    return true;
+  });
+}
+
+/** A delayed gateway acknowledgement must not reopen a completed refund. */
+export async function recordPendingRefund(orderId: string, refundId: string) {
+  const db = getDb();
+  await db.update(orders).set({ refundId, updatedAt: sql`CURRENT_TIMESTAMP` }).where(and(
+    eq(orders.id, orderId),
+    eq(orders.status, "refund_pending"),
+    eq(orders.paymentStatus, "captured"),
+    or(isNull(orders.refundId), eq(orders.refundId, refundId)),
+  ));
+  const [current] = await db.select({
+    status: orders.status, payment: orders.paymentStatus, refundId: orders.refundId,
+  }).from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!current || current.refundId !== refundId) return "failed";
+  if (current.payment === "refunded") return "processed";
+  return current.status === "refund_pending" && current.payment === "captured" ? "pending" : "failed";
+}
+
+/** Completes the financial state and any requested stock return as one atomic write. */
+export async function completeRefundOnce(orderId: string, refundId: string, restockRequested?: boolean) {
+  const db = getDb();
+  return db.transaction(async (tx) => {
+    const [order] = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order || (order.refundId && order.refundId !== refundId)) return false;
+    if (order.paymentStatus !== "refunded") {
+      const updated = await tx.update(orders).set({
+        status: "refunded",
+        paymentStatus: "refunded",
+        refundId,
+        restockRequested: restockRequested ?? order.restockRequested,
+        updatedAt: sql`CURRENT_TIMESTAMP`,
+      }).where(and(eq(orders.id, orderId), ne(orders.paymentStatus, "refunded")));
+      if (!affected(updated)) return false;
+    }
+    const [current] = await tx.select({ restockRequested: orders.restockRequested }).from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!current?.restockRequested) return true;
+    const claimed = await tx.update(orders).set({ stockRestoredAt: sql`CURRENT_TIMESTAMP`, updatedAt: sql`CURRENT_TIMESTAMP` })
+      .where(and(eq(orders.id, orderId), isNull(orders.stockRestoredAt)));
+    if (!affected(claimed)) return true;
+    const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+    for (const item of items) {
+      await tx.update(productVariants).set({ stock: sql`${productVariants.stock} + ${item.quantity}` }).where(eq(productVariants.id, item.variantId));
     }
     return true;
   });

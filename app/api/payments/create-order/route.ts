@@ -215,6 +215,7 @@ async function createOrder(request: Request) {
           .set({ reservedStock: sql`${productVariants.reservedStock} + ${item.quantity}` })
           .where(and(
             eq(productVariants.id, item.variantId),
+            eq(productVariants.active, true),
             sql`${productVariants.stock} - ${productVariants.reservedStock} >= ${item.quantity}`,
           ));
         if (!claimed[0].affectedRows) throw new ReservationError(`${item.productName} in size ${item.size} just sold out. Please update your bag.`);

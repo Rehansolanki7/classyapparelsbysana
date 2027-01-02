@@ -328,6 +328,10 @@ export default function AdminDashboard({
   const [orders, setOrders] = useState(initialOrders);
   const [coupons, setCoupons] = useState(initialCoupons);
   const [selectedId, setSelectedId] = useState(initialProducts[0]?.id ?? "");
+  const [inventoryChanged, setInventoryChanged] = useState(false);
+  const [conversionStock, setConversionStock] = useState(0);
+  const [inventoryExpected, setInventoryExpected] = useState<Array<{ id: number; stock: number }>>([]);
+  const [selectedOriginalHasSizes, setSelectedOriginalHasSizes] = useState(initialProducts[0]?.hasSizes ?? true);
   const [draft, setDraft] = useState<CatalogProduct | null>(initialProducts[0] ?? null);
   const [productOrderMode, setProductOrderMode] = useState<ProductOrderMode>("custom");
   const [draggedProductId, setDraggedProductId] = useState("");
@@ -481,6 +485,10 @@ export default function AdminDashboard({
     if (!product || !confirmDiscardChanges()) return false;
     setSelectedId(id);
     setDraft(structuredClone(product));
+    setSelectedOriginalHasSizes(product.hasSizes);
+    setInventoryChanged(false);
+    setInventoryExpected(product.variants.map((variant) => ({ id: variant.id, stock: variant.stock })));
+    setConversionStock(product.variants.filter((variant) => variant.active && (product.hasSizes ? variant.size !== "One size" : variant.size === "One size")).reduce((sum, variant) => sum + variant.stock, 0));
     setProductErrors({});
     setNotice("");
     setTab("products");
@@ -517,7 +525,7 @@ export default function AdminDashboard({
       const response = await fetch("/api/admin/products", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(draft),
+        body: JSON.stringify({ ...draft, inventoryChanged, conversionStock, inventoryExpected }),
       });
       const result = (await response.json().catch(() => ({}))) as { error?: string; slug?: string; variants?: CatalogProduct["variants"] };
       if (!response.ok) {
@@ -527,6 +535,10 @@ export default function AdminDashboard({
       } else {
         const saved = { ...structuredClone(draft), slug: result.slug ?? draft.slug, variants: result.variants ?? draft.variants };
         setDraft(saved);
+        setSelectedOriginalHasSizes(saved.hasSizes);
+        setInventoryChanged(false);
+        setInventoryExpected(saved.variants.map((variant) => ({ id: variant.id, stock: variant.stock })));
+        setConversionStock(saved.variants.filter((variant) => variant.active && (saved.hasSizes ? variant.size !== "One size" : variant.size === "One size")).reduce((sum, variant) => sum + variant.stock, 0));
         setProducts((current) => current.map((item) => item.id === draft.id ? saved : item));
         setProductErrors({});
         setNotice(`Saved. Storefront link: /products/${saved.slug}`);
@@ -1287,8 +1299,8 @@ export default function AdminDashboard({
                 <textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={5} />
               </label>
             </div>
-            <label className="feature-toggle product-size-toggle"><input type="checkbox" checked={draft.hasSizes} onChange={(event) => setDraft({ ...draft, hasSizes: event.target.checked })} /><span><strong>This product has sizes</strong><small>Turn off for unstitched or free-size pieces.</small></span></label>
-            <div className="inventory-editor"><div><h3>{draft.hasSizes ? "Size inventory" : "Product inventory"}</h3><p>{draft.hasSizes ? "Stock reaches the storefront immediately after saving." : "Enter the total number of pieces available. Customers will not choose a size."}</p></div><div className={draft.hasSizes ? "variant-grid" : "variant-grid single"}>{(draft.hasSizes ? draft.variants : draft.variants.slice(0, 1)).map((variant, index) => <label key={variant.id}><span>{draft.hasSizes ? variant.size : "Available pieces"}</span><input type="number" min="0" max="9999" value={variant.stock} onChange={(event) => { const variants = [...draft.variants]; const variantIndex = draft.hasSizes ? index : 0; variants[variantIndex] = { ...variants[variantIndex], stock: Number(event.target.value) }; setDraft({ ...draft, variants }); }} /></label>)}</div></div>
+            <label className="feature-toggle product-size-toggle"><input type="checkbox" checked={draft.hasSizes} onChange={(event) => { const nextHasSizes = event.target.checked; if (nextHasSizes) { const sizedVariants = draft.variants.filter((variant) => variant.size !== "One size"); const variants = sizedVariants.length ? sizedVariants.map((variant) => selectedOriginalHasSizes ? variant : { ...variant, stock: 0, active: true }) : ["S", "M", "L", "XL", "XXL", "XXXL", "4XL"].map((size, index) => ({ id: -1 - index, size, sku: `CAS-${draft.id.slice(0, 6).toUpperCase()}-${size}`, stock: 0, availableStock: 0, reservedStock: 0, active: true })); setDraft({ ...draft, hasSizes: true, variants }); } else { setConversionStock(draft.variants.filter((variant) => variant.active && variant.size !== "One size").reduce((sum, variant) => sum + variant.stock, 0)); setDraft({ ...draft, hasSizes: false }); } setInventoryChanged(true); }} /><span><strong>This product has sizes</strong><small>Changing size mode requires a reviewed stock allocation and no open checkout holds.</small></span></label>
+            <div className="inventory-editor"><div><h3>{draft.hasSizes ? "Size inventory" : "Product inventory"}</h3><p>{draft.hasSizes ? "Stock reaches the storefront after subtracting open checkout reservations." : "Enter the total number of pieces available. Customers will not choose a size."}</p></div><div className={draft.hasSizes ? "variant-grid" : "variant-grid single"}>{draft.hasSizes ? draft.variants.filter((variant) => variant.size !== "One size").map((variant) => <label key={variant.id}><span>{variant.size}</span><input type="number" min="0" max="9999" value={variant.stock} onChange={(event) => { const variants = draft.variants.map((item) => item.id === variant.id ? { ...item, stock: Number(event.target.value) } : item); setDraft({ ...draft, variants }); setInventoryChanged(true); }} /><small>{variant.availableStock} sellable · {variant.reservedStock} reserved</small></label>) : <label><span>Available pieces</span><input type="number" min="0" max="9999" value={conversionStock} onChange={(event) => { setConversionStock(Number(event.target.value)); setInventoryChanged(true); }} /></label>}</div></div>
             <div className="editor-publish"><label><span>Visibility</span><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as CatalogProduct["status"] })}><option value="draft">Draft — hidden from customers</option><option value="active">Active — visible and purchasable</option><option value="archived">Archived</option></select></label><label className="feature-toggle"><input type="checkbox" checked={draft.featured} onChange={(event) => setDraft({ ...draft, featured: event.target.checked })} /><span>Feature on home page</span></label><button className="button button-dark" onClick={saveProduct} disabled={busy}>{busy ? "Saving…" : "Save product"}</button></div>
           </div>}
         </div>}

@@ -1,6 +1,5 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: "standalone",
   poweredByHeader: false,
   serverExternalPackages: ["mysql2", "nodemailer"],
   async headers() {

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { getProductBySlug } from "../../../lib/catalog";
+import { getStorefrontProductBySlug } from "../../../lib/catalog";
 import ProductDetail from "./product-detail";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ const origin = process.env.SITE_URL ?? "https://classyapparelsbysana.com";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const product = await getProductBySlug(slug);
+  const product = await getStorefrontProductBySlug(slug);
   if (!product || product.status !== "active") return { title: "Product unavailable", robots: { index: false, follow: false }, openGraph: { images: [] }, twitter: { images: [] } };
   const image = product.images[0]?.startsWith("/") ? `${origin}${product.images[0]}` : product.images[0];
   return {
@@ -23,7 +23,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
 export default async function ProductPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const product = await getProductBySlug(slug);
+  const product = await getStorefrontProductBySlug(slug);
   if (!product || product.status !== "active") notFound();
   if (slug !== product.slug) redirect(`/products/${product.slug}`);
   const productSchema = { "@context": "https://schema.org", "@type": "Product", name: product.name, description: product.description, image: product.images.map((image) => image.startsWith("/") ? `${origin}${image}` : image), offers: { "@type": "Offer", priceCurrency: "INR", price: product.price, availability: product.variants.some((variant) => variant.active && variant.stock > 0) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url: `${origin}/products/${product.slug}` } };

@@ -40,6 +40,7 @@ export function validateAddress(input: AddressInput) {
   };
   const phoneDigits = address.phone.replace(/\D/g, "");
   if (!address.recipientName || !address.phone || phoneDigits.length < 7 || phoneDigits.length > 15) return { error: "Enter a valid recipient name and phone number." } as const;
+  if (countryCode !== "IN" && !address.phone.startsWith("+")) return { error: "Include the country calling code in the phone number." } as const;
   if (address.addressLine1.length < 5 || !address.city || !address.state) return { error: "Enter the complete delivery address." } as const;
   if (!countryCode) return { error: "Select a valid country." } as const;
   if (countryCode === "IN" && !isValidIndianPincode(address.postalCode)) return { error: "Enter a valid 6-digit PIN code." } as const;

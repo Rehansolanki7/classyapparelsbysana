@@ -8,7 +8,11 @@ export type CatalogVariant = {
   id: number;
   size: string;
   sku: string;
+  /** Physical units held in inventory. Admin edits this count. */
   stock: number;
+  /** Physical units not currently reserved by an open checkout. */
+  availableStock: number;
+  reservedStock: number;
   active: boolean;
 };
 
@@ -81,6 +85,8 @@ export const FALLBACK_PRODUCT: CatalogProduct = {
     size,
     sku: `CAS-SEA-${size}`,
     stock: [3, 5, 5, 4, 3, 2, 1][index],
+    availableStock: [3, 5, 5, 4, 3, 2, 1][index],
+    reservedStock: 0,
     active: true,
   })),
 };
@@ -121,11 +127,16 @@ function mapProduct(
     deliveryEstimate: managedCategory?.deliveryEstimate ?? "",
     source: row.source,
     images: images.length ? images.map((image) => image.url) : [row.primaryImage].filter(Boolean),
-    variants: (row.hasSizes ? variants.filter((variant) => variant.size !== "One size" || variant.active) : variants.filter((variant) => variant.size === "One size")).map((variant) => ({
+    // Keep inactive historical sizes in Admin data so an explicit size-mode
+    // conversion can review and reuse them. Storefront views select only
+    // active variants and hide this history naturally.
+    variants: variants.map((variant) => ({
       id: variant.id,
       size: variant.size,
       sku: variant.sku,
       stock: variant.stock,
+      availableStock: Math.max(0, variant.stock - variant.reservedStock),
+      reservedStock: variant.reservedStock,
       active: variant.active,
     })),
   };
@@ -185,4 +196,23 @@ export async function getProductBySlug(slug: string): Promise<CatalogProduct | n
 
   const legacyIdPrefix = slug.match(/-([a-f0-9]{6})$/i)?.[1]?.toLowerCase();
   return legacyIdPrefix ? all.find((product) => product.id.toLowerCase().startsWith(legacyIdPrefix)) ?? null : null;
+}
+
+/** Customer-facing catalog data uses units that are not already held by checkout. */
+export function forStorefront(product: CatalogProduct): CatalogProduct {
+  return {
+    ...product,
+    variants: product.variants
+      .filter((variant) => variant.active && (product.hasSizes ? variant.size !== "One size" : variant.size === "One size"))
+      .map((variant) => ({ ...variant, stock: variant.availableStock })),
+  };
+}
+
+export async function getStorefrontProducts(): Promise<CatalogProduct[]> {
+  return (await getAllProducts()).map(forStorefront);
+}
+
+export async function getStorefrontProductBySlug(slug: string): Promise<CatalogProduct | null> {
+  const product = await getProductBySlug(slug);
+  return product ? forStorefront(product) : null;
 }
