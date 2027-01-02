@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { getStorefrontProductBySlug } from "../../../lib/catalog";
+import { safeShopReturnTo, shopProductHref } from "../../../lib/mobile-shop";
 import ProductDetail from "./product-detail";
 
 export const dynamic = "force-dynamic";
@@ -21,11 +22,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   };
 }
 
-export default async function ProductPage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function ProductPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ returnTo?: string | string[] }> }) {
   const { slug } = await params;
   const product = await getStorefrontProductBySlug(slug);
   if (!product || product.status !== "active") notFound();
-  if (slug !== product.slug) redirect(`/products/${product.slug}`);
+  const returnTo = safeShopReturnTo((await searchParams).returnTo);
+  if (slug !== product.slug) redirect(shopProductHref(product.slug, returnTo));
   const productSchema = { "@context": "https://schema.org", "@type": "Product", name: product.name, description: product.description, image: product.images.map((image) => image.startsWith("/") ? `${origin}${image}` : image), offers: { "@type": "Offer", priceCurrency: "INR", price: product.price, availability: product.variants.some((variant) => variant.active && variant.stock > 0) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock", url: `${origin}/products/${product.slug}` } };
-  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema).replace(/</g, "\\u003c") }} /><ProductDetail product={product} /></>;
+  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema).replace(/</g, "\\u003c") }} /><ProductDetail product={product} returnTo={returnTo} /></>;
 }

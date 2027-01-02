@@ -11,9 +11,9 @@ export const metadata: Metadata = {
   description: "Discover the latest boutique drops from Classy Apparels by Sana.",
 };
 
-export default async function ShopPage({ searchParams }: { searchParams: Promise<{ q?: string; bag?: string; category?: string; focus?: string }> }) {
+export default async function ShopPage({ searchParams }: { searchParams: Promise<{ bag?: string | string[]; focus?: string | string[] }> }) {
   const params = await searchParams;
   const [catalog, settings, categories] = await Promise.all([getStorefrontProducts(), getStorefrontSettings(), getManagedCategories()]);
   const products = catalog.filter((product) => product.status === "active");
-  return <ShopClient products={products} categories={categories} settings={settings} initialQuery={(params.q ?? "").slice(0, 100)} initialCategorySlug={(params.category ?? "").slice(0, 100)} initialBagOpen={params.bag === "open"} initialFocusSearch={params.focus === "search"} />;
+  return <ShopClient products={products} categories={categories} settings={settings} initialBagOpen={params.bag === "open"} initialFocusSearch={params.focus === "search"} />;
 }
