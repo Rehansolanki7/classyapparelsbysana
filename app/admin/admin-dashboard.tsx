@@ -12,6 +12,8 @@ import AdminNotificationsPanel from "./admin-notifications-panel";
 import type { StorefrontSettings } from "../../lib/storefront-settings";
 import { SHIPPING_ZONES, type PincodeRule, type ShippingRateCard, type ShippingZone } from "../../lib/shipping-types";
 import { activityLabel, activitySummary, formatActivityTime, matchesActivityDay } from "../../lib/admin-activity";
+import editorStyles from "./product-editor.module.css";
+import { productEditorErrorTarget, productEditorSections, productErrorsFromServer, productInventorySnapshot, updateFreeSizeStock, type ProductEditorSection, type ProductField, type ProductFieldErrors } from "./product-editor-support";
 
 type ImportItem = {
   id: number;
@@ -97,8 +99,6 @@ type SimpleShippingRate = { customerPrice: number; deliveryDaysMin: number; deli
 type SimpleShippingRates = Record<ShippingZone, SimpleShippingRate>;
 
 type Tab = "overview" | "products" | "shop-order" | "categories" | "instagram" | "orders" | "activity" | "coupons" | "shipping" | "settings";
-type ProductField = "name" | "price" | "compareAt" | "categoryId" | "packedWeightGrams" | "images" | "hasSizes";
-type ProductFieldErrors = Partial<Record<ProductField, string>>;
 type ProductOrderMode = "custom" | "latest" | "oldest";
 
 // Keep a buffer below the route/hosting limit because multipart form data adds
@@ -248,17 +248,6 @@ function validateProduct(product: CatalogProduct, categories: ManagedCategory[])
   return errors;
 }
 
-function productErrorsFromServer(message: string): ProductFieldErrors {
-  const normalized = message.toLowerCase();
-  if (normalized.includes("name")) return { name: message };
-  if (normalized.includes("price")) return { price: message };
-  if (normalized.includes("image") || normalized.includes("photo")) return { images: message };
-  if (normalized.includes("weight")) return { packedWeightGrams: message };
-  if (normalized.includes("categor")) return { categoryId: message };
-  if (normalized.includes("compare-at")) return { compareAt: message };
-  return {};
-}
-
 function couponToDraft(coupon: CouponItem): CouponDraft {
   return {
     id: coupon.id,
@@ -329,13 +318,15 @@ export default function AdminDashboard({
   const [coupons, setCoupons] = useState(initialCoupons);
   const [selectedId, setSelectedId] = useState(initialProducts[0]?.id ?? "");
   const [inventoryChanged, setInventoryChanged] = useState(false);
-  const [conversionStock, setConversionStock] = useState(0);
-  const [inventoryExpected, setInventoryExpected] = useState<Array<{ id: number; stock: number }>>([]);
+  const [conversionStock, setConversionStock] = useState(() => productInventorySnapshot(initialProducts[0]).conversionStock);
+  const [inventoryExpected, setInventoryExpected] = useState(() => productInventorySnapshot(initialProducts[0]).expected);
   const [selectedOriginalHasSizes, setSelectedOriginalHasSizes] = useState(initialProducts[0]?.hasSizes ?? true);
   const [draft, setDraft] = useState<CatalogProduct | null>(initialProducts[0] ?? null);
   const [productOrderMode, setProductOrderMode] = useState<ProductOrderMode>("custom");
   const [draggedProductId, setDraggedProductId] = useState("");
   const [productErrors, setProductErrors] = useState<ProductFieldErrors>({});
+  const [productSection, setProductSection] = useState<ProductEditorSection>("details");
+  const [productErrorFocus, setProductErrorFocus] = useState<{ id: string } | null>(null);
   const [selectedCouponId, setSelectedCouponId] = useState(initialCoupons[0]?.id ?? "");
   const [couponDraft, setCouponDraft] = useState<CouponDraft>(() => initialCoupons[0] ? couponToDraft(initialCoupons[0]) : emptyCouponDraft());
   const [notice, setNotice] = useState("");
@@ -371,7 +362,7 @@ export default function AdminDashboard({
   const revenue = paidOrders.reduce((sum, order) => sum + order.totalPaise / 100, 0);
   const selected = useMemo(() => products.find((product) => product.id === selectedId) ?? null, [products, selectedId]);
   const selectedCoupon = useMemo(() => coupons.find((coupon) => coupon.id === selectedCouponId) ?? null, [coupons, selectedCouponId]);
-  const productDirty = Boolean(draft && selected && JSON.stringify(draft) !== JSON.stringify(selected));
+  const productDirty = Boolean(draft && selected && (inventoryChanged || JSON.stringify(draft) !== JSON.stringify(selected)));
   const couponDirty = selectedCoupon
     ? JSON.stringify(couponDraft) !== JSON.stringify(couponToDraft(selectedCoupon))
     : Boolean(couponDraft.code || couponDraft.value !== 10 || couponDraft.minOrder || couponDraft.maxDiscount !== "" || couponDraft.startsAt || couponDraft.endsAt || couponDraft.usageLimit !== "" || !couponDraft.active);
@@ -451,6 +442,14 @@ export default function AdminDashboard({
     return () => { active = false; window.clearInterval(interval); };
   }, [tab, orderLimit]);
 
+  // Wait until React has made the selected section visible before focusing its invalid field.
+  useEffect(() => {
+    if (!productErrorFocus) return;
+    const target = document.getElementById(productErrorFocus.id);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center", behavior: "instant" });
+  }, [productErrorFocus]);
+
   // A dropped connection or an HTML error page must never leave "busy" stuck, which would disable every button until a reload.
   function guard<Args extends unknown[]>(action: (...args: Args) => Promise<void>, message = "We could not reach the server. Check your connection and try again.") {
     return async (...args: Args) => {
@@ -472,27 +471,37 @@ export default function AdminDashboard({
 
   function selectProduct(id: string) {
     if (id === selectedId && draft) return;
-    if (id !== selectedId && !confirmDiscardChanges()) return;
-    const product = products.find((item) => item.id === id) ?? null;
-    setSelectedId(id);
-    setDraft(product ? structuredClone(product) : null);
-    setProductErrors({});
-    setNotice("");
+    openProduct(id);
   }
 
   function openProduct(id: string) {
     const product = products.find((item) => item.id === id) ?? null;
-    if (!product || !confirmDiscardChanges()) return false;
+    if (busy || !product || !confirmDiscardChanges()) return false;
     setSelectedId(id);
     setDraft(structuredClone(product));
     setSelectedOriginalHasSizes(product.hasSizes);
     setInventoryChanged(false);
-    setInventoryExpected(product.variants.map((variant) => ({ id: variant.id, stock: variant.stock })));
-    setConversionStock(product.variants.filter((variant) => variant.active && (product.hasSizes ? variant.size !== "One size" : variant.size === "One size")).reduce((sum, variant) => sum + variant.stock, 0));
+    const snapshot = productInventorySnapshot(product);
+    setInventoryExpected(snapshot.expected);
+    setConversionStock(snapshot.conversionStock);
     setProductErrors({});
+    setProductSection("details");
+    setProductErrorFocus(null);
     setNotice("");
     setTab("products");
     return true;
+  }
+
+  function focusProductError(field: ProductField) {
+    const target = productEditorErrorTarget(field);
+    setProductSection(target.section);
+    setProductErrorFocus({ id: target.id });
+  }
+
+  function showProductErrors(errors: ProductFieldErrors) {
+    setProductErrors(errors);
+    const first = (Object.keys(errors) as ProductField[])[0];
+    if (first) focusProductError(first);
   }
 
   function viewPaidOrders() {
@@ -514,9 +523,8 @@ export default function AdminDashboard({
     if (!draft) return;
     const errors = validateProduct(draft, categories);
     if (Object.keys(errors).length) {
-      setProductErrors(errors);
+      showProductErrors(errors);
       setNotice("Please fix the highlighted product fields before saving.");
-      window.requestAnimationFrame(() => document.querySelector<HTMLElement>(".product-editor [aria-invalid='true']")?.focus());
       return;
     }
     setBusy(true);
@@ -530,15 +538,16 @@ export default function AdminDashboard({
       const result = (await response.json().catch(() => ({}))) as { error?: string; slug?: string; variants?: CatalogProduct["variants"] };
       if (!response.ok) {
         const message = result.error || "Could not save this product";
-        setProductErrors(productErrorsFromServer(message));
+        showProductErrors(productErrorsFromServer(message));
         setNotice(message);
       } else {
         const saved = { ...structuredClone(draft), slug: result.slug ?? draft.slug, variants: result.variants ?? draft.variants };
         setDraft(saved);
         setSelectedOriginalHasSizes(saved.hasSizes);
         setInventoryChanged(false);
-        setInventoryExpected(saved.variants.map((variant) => ({ id: variant.id, stock: variant.stock })));
-        setConversionStock(saved.variants.filter((variant) => variant.active && (saved.hasSizes ? variant.size !== "One size" : variant.size === "One size")).reduce((sum, variant) => sum + variant.stock, 0));
+        const snapshot = productInventorySnapshot(saved);
+        setInventoryExpected(snapshot.expected);
+        setConversionStock(snapshot.conversionStock);
         setProducts((current) => current.map((item) => item.id === draft.id ? saved : item));
         setProductErrors({});
         setNotice(`Saved. Storefront link: /products/${saved.slug}`);
@@ -1243,44 +1252,32 @@ export default function AdminDashboard({
 
         {tab === "products" && <div className="product-admin-layout">
           <div className="product-list"><div className="product-list-search">Products · {products.length}</div>{products.map((product) => <button key={product.id} type="button" className={selectedId === product.id ? "active" : ""} onClick={() => selectProduct(product.id)}><img src={product.images[0] || "/products/sea-mist-01.webp"} alt="" /><div><strong>{product.name}</strong><span>{rupees(product.price)} · {product.status}</span></div><small>{product.variants.reduce((sum, variant) => sum + variant.stock, 0)}</small></button>)}</div>
-          {draft && selected && <div className="product-editor">
-            <div className="editor-heading"><div><p className="kicker">{draft.source === "instagram" ? "Instagram draft" : "Product details"}</p><h2>{draft.name}</h2></div><span className={`status-pill ${draft.status}`}>{draft.status}</span></div>
-            <div className={`editor-photo-manager${productErrors.images ? " field-invalid" : ""}`}>
-              <div className="editor-photo-heading"><div><strong>Product photo gallery</strong><p>Upload up to 12 phone photos at once. The first photo is the storefront cover.</p></div><label className="upload-button">+ Add photos<input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => event.target.files && uploadImages(event.target.files)} /></label></div>
-              <div className="editor-photo-grid">{draft.images.map((image, index) => <article key={`${image}-${index}`} className={index === 0 ? "primary" : ""}><img src={image} alt={`${draft.name}, admin view ${index + 1}`} /><span>{index === 0 ? "Cover" : `Photo ${index + 1}`}</span><div>{index > 0 && <button type="button" onClick={() => makePrimary(index)}>Set cover</button>}<button type="button" onClick={() => moveImage(index, -1)} disabled={index === 0} aria-label="Move photo earlier">←</button><button type="button" onClick={() => moveImage(index, 1)} disabled={index === draft.images.length - 1} aria-label="Move photo later">→</button><button type="button" className="remove" onClick={() => removeImage(index)}>Remove</button></div></article>)}</div>
-              {!draft.images.length && <div className="editor-photo-empty">No photos yet. Add clear front, back and detail views before publishing.</div>}
-              {productErrors.images && <small className="field-error" id="product-images-error" role="alert">{productErrors.images}</small>}
+          {draft && selected && <div className={`product-editor ${editorStyles.editor}`}>
+            <div className="editor-heading"><div><p className="kicker">{draft.source === "instagram" ? "Instagram draft" : "Product details"}</p><h2>{draft.name || "Untitled product"}</h2></div><span className={`status-pill ${draft.status}`}>{draft.status}</span></div>
+            <p className={editorStyles.intro}>Update the details, photos, stock or visibility. Save all sections together.</p>
+            <div className={editorStyles.sections} role="group" aria-label="Product editor sections">
+              {productEditorSections.map(({ id, label }) => {
+                const issues = (Object.keys(productErrors) as ProductField[]).filter((field) => productEditorErrorTarget(field).section === id).length;
+                return <button type="button" key={id} aria-pressed={productSection === id} aria-controls={`product-section-${id}`} onClick={() => setProductSection(id)} disabled={busy}>{label}{issues > 0 && <span className={editorStyles.issueCount}>{issues} {issues === 1 ? "issue" : "issues"}</span>}</button>;
+              })}
             </div>
-            <div className="editor-fields">
+            {Object.keys(productErrors).length > 0 && <div className={editorStyles.errors} role="region" aria-label="Product issues"><strong>Review before saving</strong>{(Object.entries(productErrors) as [ProductField, string][]).map(([field, message]) => <button key={field} type="button" disabled={busy} onClick={() => focusProductError(field)}>{message}</button>)}</div>}
+            <fieldset className={editorStyles.fields} disabled={busy} aria-label="Product form">
+              <section id="product-section-details" hidden={productSection !== "details"}>
+            <div className={editorStyles.card}><h3>Product basics</h3><p>Add the product name, collection and garment details.</p><div className="editor-fields">
               <label className={`wide${productErrors.name ? " field-invalid" : ""}`}>
                 <span>Product name</span>
-                <input value={draft.name} onChange={(event) => updateProduct("name", (product) => ({ ...product, name: event.target.value }))} aria-invalid={Boolean(productErrors.name)} aria-describedby={productErrors.name ? "product-name-error" : undefined} />
+                <input id="product-editor-name" value={draft.name} onChange={(event) => updateProduct("name", (product) => ({ ...product, name: event.target.value }))} aria-invalid={Boolean(productErrors.name)} aria-describedby={productErrors.name ? "product-name-error" : undefined} />
                 {productErrors.name && <small className="field-error" id="product-name-error" role="alert">{productErrors.name}</small>}
-              </label>
-              <label className={productErrors.price ? "field-invalid" : ""}>
-                <span>Selling price (₹)</span>
-                <input type="number" min="0" value={draft.price} onChange={(event) => updateProduct("price", (product) => ({ ...product, price: Number(event.target.value) }))} aria-invalid={Boolean(productErrors.price)} aria-describedby={productErrors.price ? "product-price-error" : undefined} />
-                {productErrors.price && <small className="field-error" id="product-price-error" role="alert">{productErrors.price}</small>}
-              </label>
-              <label className={productErrors.compareAt ? "field-invalid" : ""}>
-                <span>Compare-at price (₹)</span>
-                <input type="number" min="0" value={draft.compareAt} onChange={(event) => updateProduct("compareAt", (product) => ({ ...product, compareAt: Number(event.target.value) }))} aria-invalid={Boolean(productErrors.compareAt)} aria-describedby={productErrors.compareAt ? "product-compare-at-error" : undefined} />
-                {productErrors.compareAt && <small className="field-error" id="product-compare-at-error" role="alert">{productErrors.compareAt}</small>}
               </label>
               <label className={productErrors.categoryId ? "field-invalid" : ""}>
                 <span>Product category</span>
-                <select value={draft.categoryId ?? ""} onChange={(event) => updateProduct("categoryId", (product) => { const category = categories.find((item) => item.id === event.target.value); return { ...product, categoryId: category?.id ?? null, category: category?.name ?? "", categorySlug: category?.slug ?? "", deliveryEstimate: category?.deliveryEstimate ?? "" }; })} aria-invalid={Boolean(productErrors.categoryId)} aria-describedby={productErrors.categoryId ? "product-category-error" : "product-category-help"}>
+                <select id="product-editor-category" value={draft.categoryId ?? ""} onChange={(event) => updateProduct("categoryId", (product) => { const category = categories.find((item) => item.id === event.target.value); return { ...product, categoryId: category?.id ?? null, category: category?.name ?? "", categorySlug: category?.slug ?? "", deliveryEstimate: category?.deliveryEstimate ?? "" }; })} aria-invalid={Boolean(productErrors.categoryId)} aria-describedby={productErrors.categoryId ? "product-category-error" : "product-category-help"}>
                   <option value="">Choose before publishing</option>
                   {categories.filter((category) => category.active || category.id === draft.categoryId).map((category) => <option value={category.id} key={category.id}>{category.name}{category.active ? "" : " · archived"}</option>)}
                 </select>
                 <small id="product-category-help">Only active categories can be published.</small>
                 {productErrors.categoryId && <small className="field-error" id="product-category-error" role="alert">{productErrors.categoryId}</small>}
-              </label>
-              <label className={productErrors.packedWeightGrams ? "field-invalid" : ""}>
-                <span>Packed shipping weight (g)</span>
-                <input type="number" min="1" max="50000" value={draft.packedWeightGrams || ""} onChange={(event) => updateProduct("packedWeightGrams", (product) => ({ ...product, packedWeightGrams: Number(event.target.value) }))} aria-invalid={Boolean(productErrors.packedWeightGrams)} aria-describedby={productErrors.packedWeightGrams ? "product-weight-error" : "product-weight-help"} />
-                <small id="product-weight-help">Garment plus packaging. Required to publish.</small>
-                {productErrors.packedWeightGrams && <small className="field-error" id="product-weight-error" role="alert">{productErrors.packedWeightGrams}</small>}
               </label>
               <label>
                 <span>Colour</span>
@@ -1298,10 +1295,51 @@ export default function AdminDashboard({
                 <span>Description</span>
                 <textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={5} />
               </label>
+            </div></div>
+            <div className={editorStyles.card}><h3>Pricing & shipping</h3><p>Set the selling price and packed weight.</p><div className="editor-fields">
+              <label className={productErrors.price ? "field-invalid" : ""}>
+                <span>Selling price (₹)</span>
+                <input id="product-editor-price" type="number" min="0" value={draft.price} onChange={(event) => updateProduct("price", (product) => ({ ...product, price: Number(event.target.value) }))} aria-invalid={Boolean(productErrors.price)} aria-describedby={productErrors.price ? "product-price-error" : undefined} />
+                {productErrors.price && <small className="field-error" id="product-price-error" role="alert">{productErrors.price}</small>}
+              </label>
+              <label className={productErrors.compareAt ? "field-invalid" : ""}>
+                <span>Compare-at price (₹)</span>
+                <input id="product-editor-compare-at" type="number" min="0" value={draft.compareAt} onChange={(event) => updateProduct("compareAt", (product) => ({ ...product, compareAt: Number(event.target.value) }))} aria-invalid={Boolean(productErrors.compareAt)} aria-describedby={productErrors.compareAt ? "product-compare-at-error" : undefined} />
+                {productErrors.compareAt && <small className="field-error" id="product-compare-at-error" role="alert">{productErrors.compareAt}</small>}
+              </label>
+              <label className={productErrors.packedWeightGrams ? "field-invalid" : ""}>
+                <span>Packed shipping weight (g)</span>
+                <input id="product-editor-weight" type="number" min="1" max="50000" value={draft.packedWeightGrams || ""} onChange={(event) => updateProduct("packedWeightGrams", (product) => ({ ...product, packedWeightGrams: Number(event.target.value) }))} aria-invalid={Boolean(productErrors.packedWeightGrams)} aria-describedby={productErrors.packedWeightGrams ? "product-weight-error" : "product-weight-help"} />
+                <small id="product-weight-help">Garment plus packaging. Required to publish.</small>
+                {productErrors.packedWeightGrams && <small className="field-error" id="product-weight-error" role="alert">{productErrors.packedWeightGrams}</small>}
+              </label>
+            </div></div>
+              </section>
+              <section id="product-section-photos" hidden={productSection !== "photos"}>
+            <div className={`editor-photo-manager${productErrors.images ? " field-invalid" : ""}`}>
+              <div className="editor-photo-heading"><div><strong>Product photo gallery</strong><p>Upload up to 12 phone photos at once. The first photo is the storefront cover.</p><small>{draft.images.length} of 12 photos</small></div><label className="upload-button">+ Add photos<input id="product-editor-images" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-invalid={Boolean(productErrors.images)} aria-describedby={productErrors.images ? "product-images-error" : undefined} onChange={(event) => event.target.files && uploadImages(event.target.files)} /></label></div>
+              <div className="editor-photo-grid">{draft.images.map((image, index) => <article key={`${image}-${index}`} className={index === 0 ? "primary" : ""}><img src={image} alt={`${draft.name}, admin view ${index + 1}`} /><span>{index === 0 ? "Cover" : `Photo ${index + 1}`}</span><div>{index > 0 && <button type="button" aria-label={`Set photo ${index + 1} as cover`} onClick={() => makePrimary(index)}>Set cover</button>}<button type="button" onClick={() => moveImage(index, -1)} disabled={index === 0} aria-label={`Move photo ${index + 1} earlier`}>←</button><button type="button" onClick={() => moveImage(index, 1)} disabled={index === draft.images.length - 1} aria-label={`Move photo ${index + 1} later`}>→</button><button type="button" className="remove" aria-label={`Remove photo ${index + 1}`} onClick={() => removeImage(index)}>Remove</button></div></article>)}</div>
+              {!draft.images.length && <div className="editor-photo-empty">No photos yet. Add clear front, back and detail views before publishing.</div>}
+              {productErrors.images && <small className="field-error" id="product-images-error" role="alert">{productErrors.images}</small>}
             </div>
+              </section>
+              <section id="product-section-inventory" hidden={productSection !== "inventory"}><div className={editorStyles.card}>
+            <h3>Sizes & inventory</h3><p>Review stock quantities. Reserved pieces remain held until the existing checkout flow releases them.</p>
+            {productErrors.hasSizes && <p className="field-error" id="product-editor-inventory-error" role="alert" tabIndex={-1}>{productErrors.hasSizes}</p>}
             <label className="feature-toggle product-size-toggle"><input type="checkbox" checked={draft.hasSizes} onChange={(event) => { const nextHasSizes = event.target.checked; if (nextHasSizes) { const sizedVariants = draft.variants.filter((variant) => variant.size !== "One size"); const variants = sizedVariants.length ? sizedVariants.map((variant) => selectedOriginalHasSizes ? variant : { ...variant, stock: 0, active: true }) : ["S", "M", "L", "XL", "XXL", "XXXL", "4XL"].map((size, index) => ({ id: -1 - index, size, sku: `CAS-${draft.id.slice(0, 6).toUpperCase()}-${size}`, stock: 0, availableStock: 0, reservedStock: 0, active: true })); setDraft({ ...draft, hasSizes: true, variants }); } else { setConversionStock(draft.variants.filter((variant) => variant.active && variant.size !== "One size").reduce((sum, variant) => sum + variant.stock, 0)); setDraft({ ...draft, hasSizes: false }); } setInventoryChanged(true); }} /><span><strong>This product has sizes</strong><small>Changing size mode requires a reviewed stock allocation and no open checkout holds.</small></span></label>
-            <div className="inventory-editor"><div><h3>{draft.hasSizes ? "Size inventory" : "Product inventory"}</h3><p>{draft.hasSizes ? "Stock reaches the storefront after subtracting open checkout reservations." : "Enter the total number of pieces available. Customers will not choose a size."}</p></div><div className={draft.hasSizes ? "variant-grid" : "variant-grid single"}>{draft.hasSizes ? draft.variants.filter((variant) => variant.size !== "One size").map((variant) => <label key={variant.id}><span>{variant.size}</span><input type="number" min="0" max="9999" value={variant.stock} onChange={(event) => { const variants = draft.variants.map((item) => item.id === variant.id ? { ...item, stock: Number(event.target.value) } : item); setDraft({ ...draft, variants }); setInventoryChanged(true); }} /><small>{variant.availableStock} sellable · {variant.reservedStock} reserved</small></label>) : <label><span>Available pieces</span><input type="number" min="0" max="9999" value={conversionStock} onChange={(event) => { setConversionStock(Number(event.target.value)); setInventoryChanged(true); }} /></label>}</div></div>
-            <div className="editor-publish"><label><span>Visibility</span><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as CatalogProduct["status"] })}><option value="draft">Draft — hidden from customers</option><option value="active">Active — visible and purchasable</option><option value="archived">Archived</option></select></label><label className="feature-toggle"><input type="checkbox" checked={draft.featured} onChange={(event) => setDraft({ ...draft, featured: event.target.checked })} /><span>Feature on home page</span></label><button className="button button-dark" onClick={saveProduct} disabled={busy}>{busy ? "Saving…" : "Save product"}</button></div>
+            <div className="inventory-editor"><div><h3>{draft.hasSizes ? "Size inventory" : "Product inventory"}</h3><p>{draft.hasSizes ? "Stock reaches the storefront after subtracting open checkout reservations." : "Enter the total number of pieces available. Customers will not choose a size."}</p></div><div className={draft.hasSizes ? "variant-grid" : "variant-grid single"}>{draft.hasSizes ? draft.variants.filter((variant) => variant.size !== "One size").map((variant) => <label key={variant.id}><span>{variant.size}</span><input type="number" min="0" max="9999" value={variant.stock} onChange={(event) => { const variants = draft.variants.map((item) => item.id === variant.id ? { ...item, stock: Number(event.target.value) } : item); setDraft({ ...draft, variants }); setInventoryChanged(true); }} /><small>{variant.availableStock} sellable · {variant.reservedStock} reserved</small></label>) : <label><span>Available pieces</span><input type="number" min="0" max="9999" value={conversionStock} onChange={(event) => { const stock = Number(event.target.value); setConversionStock(stock); setDraft({ ...draft, variants: updateFreeSizeStock(draft.variants, stock, selectedOriginalHasSizes) }); setInventoryChanged(true); }} /></label>}</div></div>
+              </div></section>
+              <section id="product-section-visibility" hidden={productSection !== "visibility"}>
+            <div className={editorStyles.card}><h3>Storefront visibility</h3><p>Choose whether the product is ready for customers, or keep it hidden as a draft.</p>
+              <div className={editorStyles.visibility}>
+                <label><span>Visibility</span><select id="product-editor-visibility" value={draft.status} onChange={(event) => updateProduct("status", (product) => ({ ...product, status: event.target.value as CatalogProduct["status"] }))} aria-invalid={Boolean(productErrors.status)} aria-describedby={productErrors.status ? "product-editor-visibility-error" : undefined}><option value="draft">Draft — hidden from customers</option><option value="active">Active — visible and purchasable</option><option value="archived">Archived</option></select>{productErrors.status && <small className="field-error" id="product-editor-visibility-error" role="alert">{productErrors.status}</small>}</label>
+                <label className="feature-toggle"><input type="checkbox" checked={draft.featured} onChange={(event) => setDraft({ ...draft, featured: event.target.checked })} /><span>Feature on home page</span></label>
+              </div>
+              <p className={editorStyles.hint}>Active products need a name, positive selling price and packed weight, at least one photo, and an active category. A sold-out product can still be active.</p>
+            </div>
+              </section>
+            </fieldset>
+            <div className={editorStyles.save}><p>{productDirty ? "Unsaved changes across this product." : "Save applies to every section."}</p><button type="button" className="button button-dark" onClick={saveProduct} disabled={busy}>{busy ? "Saving…" : "Save product"}</button></div>
           </div>}
         </div>}
 
