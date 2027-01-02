@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useOverlayDialog } from "../components/use-overlay-dialog";
+import "./admin-navigation.css";
 import type { AppUser } from "../../lib/auth";
 import type { CatalogProduct } from "../../lib/catalog";
 import type { ManagedCategory } from "../../lib/categories";
@@ -97,6 +98,14 @@ type SimpleShippingRate = { customerPrice: number; deliveryDaysMin: number; deli
 type SimpleShippingRates = Record<ShippingZone, SimpleShippingRate>;
 
 type Tab = "overview" | "products" | "shop-order" | "categories" | "instagram" | "orders" | "activity" | "coupons" | "shipping" | "settings";
+type AdminNavItem = { id: Tab; label: string; description?: string; count?: number };
+
+function DailyNavIcon({ id }: { id: Tab | "more" }) {
+  return <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {id === "overview" ? <><path d="m3 10 9-7 9 7v10H3z" /><path d="M9 20v-7h6v7" /></> : id === "orders" ? <><rect x="4" y="5" width="16" height="16" rx="2" /><path d="M9 5V3h6v2M8 11h8M8 15h5" /></> : id === "products" ? <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></> : <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>}
+  </svg>;
+}
+
 type ProductField = "name" | "price" | "compareAt" | "categoryId" | "packedWeightGrams" | "images" | "hasSizes";
 type ProductFieldErrors = Partial<Record<ProductField, string>>;
 type ProductOrderMode = "custom" | "latest" | "oldest";
@@ -361,6 +370,18 @@ export default function AdminDashboard({
   const [simpleShippingConfirmOpen, setSimpleShippingConfirmOpen] = useState(false);
   const closeAdminMenu = useCallback(() => setAdminMenuOpen(false), []);
   const adminMenuDialogRef = useOverlayDialog<HTMLElement>(adminMenuOpen, closeAdminMenu, "[data-admin-menu-close]");
+  // The mobile drawer must never remain a hidden focus trap after rotating or resizing to desktop.
+  useEffect(() => {
+    if (!adminMenuOpen) return;
+    const desktop = window.matchMedia("(min-width: 851px)");
+    const closeOnDesktop = () => {
+      if (!desktop.matches) return;
+      closeAdminMenu();
+      window.requestAnimationFrame(() => document.querySelector<HTMLElement>(".admin-sidebar [aria-current='page']")?.focus());
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [adminMenuOpen, closeAdminMenu]);
   const pendingImports = imports.filter((item) => item.status === "pending");
   const totalStock = products.reduce((sum, product) => sum + product.variants.filter((variant) => variant.active).reduce((variantSum, variant) => variantSum + variant.stock, 0), 0);
   const lowStockProducts = products.filter((product) => product.status === "active").map((product) => ({ product, stock: product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0) })).filter(({ stock }) => stock < LOW_STOCK_THRESHOLD);
@@ -1144,34 +1165,69 @@ export default function AdminDashboard({
 
   const previewCard = shippingCards.filter((card) => card.zone === shippingPreview.zone && card.serviceable && card.weightLimitGrams >= shippingPreview.weightGrams).sort((left, right) => left.weightLimitGrams - right.weightLimitGrams)[0];
 
-  const nav: Array<{ id: Tab; label: string; count?: number }> = [
-    { id: "overview", label: "Overview" },
-    { id: "products", label: "Products", count: products.length },
-    { id: "shop-order", label: "Shop order" },
-    { id: "categories", label: "Categories", count: categories.filter((category) => category.active).length },
-    { id: "instagram", label: "Instagram queue", count: pendingImports.length },
-    { id: "orders", label: "Orders", count: orders.length },
-    { id: "activity", label: "Activity", count: initialEvents.length },
-    { id: "coupons", label: "Coupons", count: coupons.length },
-    { id: "shipping", label: "Shipping" },
-    { id: "settings", label: "Site controls" },
+  const navGroups: Array<{ title: string; items: AdminNavItem[] }> = [
+    { title: "Daily work", items: [
+      { id: "overview", label: "Home" },
+      { id: "orders", label: "Orders", count: orders.length },
+      { id: "products", label: "Products", count: products.length },
+    ] },
+    { title: "Catalogue", items: [
+      { id: "categories", label: "Categories", description: "Collections and visibility", count: categories.filter((category) => category.active).length },
+      { id: "shop-order", label: "Shop order", description: "Product display order" },
+      { id: "instagram", label: "Instagram queue", description: "Review posts and create drafts", count: pendingImports.length },
+    ] },
+    { title: "Store management", items: [
+      { id: "coupons", label: "Coupons", description: "Discount codes", count: coupons.length },
+      { id: "shipping", label: "Shipping", description: "Delivery rates and PIN exceptions" },
+      { id: "settings", label: "Site controls", description: "Homepage and integrations" },
+    ] },
+    { title: "Monitor", items: [
+      { id: "activity", label: "Activity", description: "Important store events", count: initialEvents.length },
+    ] },
   ];
+  const nav = navGroups.flatMap((group) => group.items);
+  const dailyNav = navGroups[0].items;
+  const isMoreSection = !dailyNav.some((item) => item.id === tab);
 
-  function changeMobileTab(nextTab: Tab) {
-    if (changeTab(nextTab)) closeAdminMenu();
+  function navigateAdminTab(nextTab: Tab) {
+    if (!changeTab(nextTab)) return;
+    closeAdminMenu();
+    // A dock action may be used from the end of a long form. Start the selected page at its heading.
+    window.requestAnimationFrame(() => {
+      window.scrollTo(0, 0);
+      document.getElementById("admin-section-heading")?.focus({ preventScroll: true });
+    });
   }
 
   return (
     <main className="admin-shell">
-      {adminMenuOpen && <><button className="admin-menu-backdrop" aria-label="Close Admin menu" onClick={closeAdminMenu} /><aside id="admin-mobile-menu" ref={adminMenuDialogRef} className="admin-mobile-drawer" role="dialog" aria-modal="true" aria-labelledby="admin-mobile-menu-title" tabIndex={-1}><div className="admin-mobile-drawer-header"><div><span id="admin-mobile-menu-title">Admin menu</span><small>Classy Apparels</small></div><button type="button" className="admin-mobile-menu-close" data-admin-menu-close onClick={closeAdminMenu}>Close</button></div><nav aria-label="Admin sections">{nav.map((item) => <button key={item.id} className={tab === item.id ? "active" : ""} onClick={() => changeMobileTab(item.id)}><span>{item.label}</span>{item.count !== undefined && <small>{item.count}</small>}</button>)}</nav><div className="admin-mobile-drawer-user"><span>{(user.name || user.email).slice(0, 1).toUpperCase()}</span><div><strong>{user.name || user.email}</strong><small>{user.email}</small></div><a href={signOutPath}>Sign out</a></div></aside></>}
-      <aside className="admin-sidebar">
+      {adminMenuOpen && <>
+        <button className="admin-menu-backdrop" aria-label="Close Admin menu" tabIndex={-1} onClick={closeAdminMenu} />
+        <aside id="admin-mobile-menu" ref={adminMenuDialogRef} className="admin-mobile-drawer" role="dialog" aria-modal="true" aria-labelledby="admin-mobile-menu-title" tabIndex={-1}>
+          <div className="admin-mobile-drawer-header"><div><span id="admin-mobile-menu-title">More tools</span><small>Classy Apparels</small></div><button type="button" className="admin-mobile-menu-close" data-admin-menu-close onClick={closeAdminMenu}>Close</button></div>
+          <nav aria-label="More admin tools">
+            {navGroups.slice(1).map((group) => <div className="admin-nav-group" key={group.title} role="group" aria-label={group.title}>
+              <p className="admin-nav-group-title">{group.title}</p>
+              {group.items.map((item) => <button key={item.id} type="button" className={tab === item.id ? "active" : ""} aria-current={tab === item.id ? "page" : undefined} onClick={() => navigateAdminTab(item.id)}>
+                <span className="admin-nav-item-copy">{item.label}<span className="admin-nav-description">{item.description}</span></span>{item.count !== undefined && <small>{item.count}</small>}
+              </button>)}
+            </div>)}
+            <a className="admin-drawer-view-store" href="/" target="_blank" rel="noreferrer">View store ↗</a>
+          </nav>
+          <div className="admin-mobile-drawer-user"><span>{(user.name || user.email).slice(0, 1).toUpperCase()}</span><div><strong>{user.name || user.email}</strong><small>{user.email}</small></div><a href={signOutPath}>Sign out</a></div>
+        </aside>
+      </>}
+      <aside className="admin-sidebar" inert={adminMenuOpen}>
         <Link className="admin-brand" href="/" onClick={(event) => { if (!confirmDiscardChanges()) event.preventDefault(); }}><span>Classy Apparels</span></Link>
-        <nav>{nav.map((item) => <button key={item.id} className={tab === item.id ? "active" : ""} aria-current={tab === item.id ? "page" : undefined} onClick={() => changeTab(item.id)}><span>{item.label}</span>{item.count !== undefined && <small>{item.count}</small>}</button>)}</nav>
+        <nav aria-label="Admin sections">{navGroups.map((group) => <div className="admin-nav-group" key={group.title} role="group" aria-label={group.title}>
+          <p className="admin-nav-group-title">{group.title}</p>
+          {group.items.map((item) => <button key={item.id} type="button" className={tab === item.id ? "active" : ""} aria-current={tab === item.id ? "page" : undefined} onClick={() => navigateAdminTab(item.id)}><span>{item.label}</span>{item.count !== undefined && <small>{item.count}</small>}</button>)}
+        </div>)}</nav>
         <div className="admin-user"><span>{(user.name || user.email).slice(0, 1).toUpperCase()}</span><div><strong>{user.name || user.email}</strong><small>{user.email}</small></div><a href={signOutPath}>Sign out</a></div>
       </aside>
 
-      <section className="admin-main">
-        <header className="admin-topbar"><div><p className="kicker">Sana’s private workspace</p><h1>{nav.find((item) => item.id === tab)?.label}</h1>{hasUnsavedChanges && <span className="admin-unsaved">Unsaved changes</span>}</div><div><AdminNotificationsPanel count={notificationCount} open={notificationsOpen} onOpenChange={setNotificationsOpen} paidOrders={paidOrderAlerts.map((order) => ({ id: order.id, orderNumber: order.orderNumber, customerName: order.customerName, amountLabel: rupees(order.totalPaise / 100) }))} lowStock={lowStockProducts.map(({ product, stock }) => ({ id: product.id, name: product.name, stock }))} onViewPaidOrders={viewPaidOrders} onViewProduct={openProduct} /><button type="button" className="admin-mobile-menu" aria-expanded={adminMenuOpen} aria-controls="admin-mobile-menu" onClick={() => setAdminMenuOpen(true)}><span aria-hidden="true">☰</span> Menu</button><Link className="admin-view-store" href="/" target="_blank">View store ↗</Link>{tab === "products" && <button className="button button-dark" onClick={addProduct} disabled={busy}>+ New product</button>}{tab === "coupons" && <button className="button button-dark" onClick={addCoupon} disabled={busy}>+ New coupon</button>}</div></header>
+      <section className="admin-main" inert={adminMenuOpen}>
+        <header className="admin-topbar"><div><p className="kicker">Sana’s private workspace</p><h1 id="admin-section-heading" tabIndex={-1}>{nav.find((item) => item.id === tab)?.label}</h1>{hasUnsavedChanges && <span className="admin-unsaved">Unsaved changes</span>}</div><div><AdminNotificationsPanel count={notificationCount} open={notificationsOpen} onOpenChange={setNotificationsOpen} paidOrders={paidOrderAlerts.map((order) => ({ id: order.id, orderNumber: order.orderNumber, customerName: order.customerName, amountLabel: rupees(order.totalPaise / 100) }))} lowStock={lowStockProducts.map(({ product, stock }) => ({ id: product.id, name: product.name, stock }))} onViewPaidOrders={viewPaidOrders} onViewProduct={openProduct} /><Link className="admin-view-store" href="/" target="_blank">View store ↗</Link>{tab === "products" && <button className="button button-dark" onClick={addProduct} disabled={busy}>+ New product</button>}{tab === "coupons" && <button className="button button-dark" onClick={addCoupon} disabled={busy}>+ New coupon</button>}</div></header>
         {notice && <div className={`admin-notice${Object.keys(productErrors).length ? " error" : ""}`} role={Object.keys(productErrors).length ? "alert" : "status"}>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
         {tab === "overview" && <div className="admin-overview">
@@ -1195,13 +1251,13 @@ export default function AdminDashboard({
           <section className="activity-filters" aria-label="Activity filters">
             <div>
               <span>Category</span>
-              <select value={activityCategoryFilter} onChange={(event) => setActivityCategoryFilter(event.target.value as ActivityCategory)}>
+              <select aria-label="Activity category" value={activityCategoryFilter} onChange={(event) => setActivityCategoryFilter(event.target.value as ActivityCategory)}>
                 <option value="all">All categories</option><option value="payments">Payments</option><option value="orders">Orders</option><option value="shipping">Shipping</option><option value="storefront">Storefront</option><option value="security">Security</option><option value="system">System</option>
               </select>
             </div>
             <div>
               <span>Severity</span>
-              <select value={activitySeverityFilter} onChange={(event) => setActivitySeverityFilter(event.target.value as "all" | SystemEvent["severity"])}>
+              <select aria-label="Activity severity" value={activitySeverityFilter} onChange={(event) => setActivitySeverityFilter(event.target.value as "all" | SystemEvent["severity"])}>
                 <option value="all">All severities</option><option value="security">Security</option><option value="error">Error</option><option value="warning">Warning</option><option value="info">Information</option>
               </select>
             </div>
@@ -1321,7 +1377,7 @@ export default function AdminDashboard({
                 <div className="category-order"><button type="button" onClick={() => moveCategory(index, -1)} disabled={busy || index === 0} aria-label={`Move ${category.name} earlier`}>↑</button><button type="button" onClick={() => moveCategory(index, 1)} disabled={busy || index === categories.length - 1} aria-label={`Move ${category.name} later`}>↓</button></div>
                 <label><span>Category name</span><input value={editedName} onChange={(event) => updateCategoryField(category.id, "name", event.target.value)} maxLength={80} /></label>
                 <label><span>Delivery estimate (optional)</span><input value={editedDeliveryEstimate} onChange={(event) => updateCategoryField(category.id, "deliveryEstimate", event.target.value)} maxLength={120} placeholder="e.g. 1–2 weeks" /></label>
-                <div className="category-meta"><strong>{productCount} product{productCount === 1 ? "" : "s"}</strong><small>{liveProductCount} live · /shop?category={category.slug}</small></div>
+                <div className="category-meta"><span className="admin-category-state">{category.active ? "Active" : "Archived"}</span><strong>{productCount} product{productCount === 1 ? "" : "s"}</strong><small>{liveProductCount} live · /shop?category={category.slug}</small></div>
                 <div className="category-actions"><label className="feature-toggle"><input type="checkbox" checked={category.showOnHomepage} onChange={(event) => setCategoryHomepage(category, event.target.checked)} disabled={busy || !category.active} /><span>Show on homepage</span></label><button type="button" className="button button-outline" onClick={() => saveCategory(category)} disabled={busy || (editedName.trim() === category.name && editedDeliveryEstimate.trim() === category.deliveryEstimate)}>Save</button><button type="button" className="text-link" onClick={() => setCategoryActive(category, !category.active)} disabled={busy}>{category.active ? "Archive" : "Restore"}</button></div>
               </article>;
             })}
@@ -1438,9 +1494,9 @@ export default function AdminDashboard({
 
         {tab === "settings" && <div className="settings-grid">
           <section className="storefront-editor">
-            <div><p className="kicker">Homepage editor</p><h2>Control the first impression.</h2><p>Choose the product and exact product photos for the home page, then change every headline and paragraph around them. Product name, price and stock remain managed in Products so customers always see correct selling details.</p></div>
+            <div><p className="kicker">Homepage editor</p><h2>Control the first impression.</h2><p>Choose the product and exact product photos for the home page, then change every headline and paragraph around them. Product name, price and stock remain managed in Products so customers always see correct selling details.</p><a className="admin-settings-jump" href="#admin-integration-settings">Integrations &amp; security ↓</a></div>
             <section className="homepage-product-editor"><div><p className="kicker">Just-arrived product</p><h3>Choose what the home page features.</h3><p>Select a live product, then pick its gallery photos for the hero and “Thoughtful details” section.</p></div><label><span>Featured product</span><select value={storefrontSettings.featuredProductId} onChange={(event) => selectHomepageProduct(event.target.value)}><option value="">Use the product marked “Feature on home page”</option>{activeProducts.map((product) => <option key={product.id} value={product.id}>{product.name} · {rupees(product.price)}</option>)}</select></label><label><span>Small label above the product</span><input value={storefrontSettings.featuredKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, featuredKicker: event.target.value })} placeholder="Just arrived" /></label>{selectedHomepageProduct ? <div className="homepage-image-picker"><strong>{selectedHomepageProduct.name} photos</strong><div><label><span>Hero photo</span><select value={storefrontSettings.featuredHeroImageUrl} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, featuredHeroImageUrl: event.target.value })}>{homepageImages.map((image, index) => <option key={image} value={image}>Photo {index + 1}</option>)}</select></label><label><span>Detail photo one</span><select value={storefrontSettings.detailPrimaryImageUrl} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailPrimaryImageUrl: event.target.value })}>{homepageImages.map((image, index) => <option key={image} value={image}>Photo {index + 1}</option>)}</select></label><label><span>Detail photo two</span><select value={storefrontSettings.detailSecondaryImageUrl} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailSecondaryImageUrl: event.target.value })}>{homepageImages.map((image, index) => <option key={image} value={image}>Photo {index + 1}</option>)}</select></label></div><small>Need another picture? Add it to this product’s gallery under Products, then return here.</small></div> : <p className="homepage-product-hint">Choose a product above to unlock its photo choices.</p>}</section>
-            <section className="homepage-slide-editor" aria-labelledby="homepage-slide-heading">
+            <details className="admin-occasional-disclosure"><summary>Hero slideshow <span>Choose and arrange the products in rotation</span></summary><section className="homepage-slide-editor" aria-labelledby="homepage-slide-heading">
               <div><p className="kicker">Hero slideshow</p><h3 id="homepage-slide-heading">Choose the products that rotate in the hero.</h3><p>Tick the products to show, then use the arrows to set their order. If none are ticked, the slideshow shows every live product in shop order.</p></div>
               {activeProducts.length ? <ol className="homepage-slide-list">{heroSlideRows.map((product) => {
                 const position = chosenHeroIds.indexOf(product.id);
@@ -1449,9 +1505,13 @@ export default function AdminDashboard({
                   {position >= 0 && <div className="homepage-slide-order"><span>Slide {position + 1}</span><button type="button" onClick={() => moveHeroSlide(product.id, -1)} disabled={busy || position === 0} aria-label={`Move ${product.name} earlier in the slideshow`}>↑</button><button type="button" onClick={() => moveHeroSlide(product.id, 1)} disabled={busy || position === chosenHeroIds.length - 1} aria-label={`Move ${product.name} later in the slideshow`}>↓</button></div>}
                 </li>;
               })}</ol> : <p className="homepage-product-hint">Publish a product to choose the slideshow.</p>}
-            </section>
-            <div className="storefront-fields"><label className="wide"><span>Promotion text</span><input value={storefrontSettings.promotionText} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionText: event.target.value })} /></label><label><span>Promotion CTA</span><input value={storefrontSettings.promotionCtaLabel} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionCtaLabel: event.target.value })} /></label><label><span>Promotion destination</span><input value={storefrontSettings.promotionCtaHref} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionCtaHref: event.target.value })} placeholder="/shop" /></label><label><span>Hero kicker</span><input value={storefrontSettings.heroKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroKicker: event.target.value })} /></label><label><span>Hero heading</span><input value={storefrontSettings.heroHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroHeading: event.target.value })} /></label><label><span>Hero emphasis</span><input value={storefrontSettings.heroAccent} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroAccent: event.target.value })} /></label><label className="wide"><span>Hero description</span><textarea rows={3} value={storefrontSettings.heroBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroBody: event.target.value })} /></label><label><span>Collection kicker</span><input value={storefrontSettings.collectionKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionKicker: event.target.value })} /></label><label className="wide"><span>Collection heading</span><input value={storefrontSettings.collectionHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionHeading: event.target.value })} /></label><label className="wide"><span>Collection description</span><textarea rows={3} value={storefrontSettings.collectionBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionBody: event.target.value })} /></label><label><span>Detail-section kicker</span><input value={storefrontSettings.detailKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailKicker: event.target.value })} /></label><label className="wide"><span>Detail-section heading</span><input value={storefrontSettings.detailHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailHeading: event.target.value })} /></label><label className="wide"><span>Detail-section description</span><textarea rows={3} value={storefrontSettings.detailBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailBody: event.target.value })} placeholder="Leave blank to use the selected product description" /></label><label><span>Story heading</span><input value={storefrontSettings.storyHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, storyHeading: event.target.value })} /></label><label className="wide"><span>Story</span><textarea rows={4} value={storefrontSettings.storyBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, storyBody: event.target.value })} /></label><label><span>Newsletter heading</span><input value={storefrontSettings.newsletterHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, newsletterHeading: event.target.value })} /></label><label className="wide"><span>Newsletter description</span><textarea rows={3} value={storefrontSettings.newsletterBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, newsletterBody: event.target.value })} /></label></div><button className="button button-dark" onClick={saveStorefront} disabled={busy}>{busy ? "Saving…" : "Publish homepage content"}</button></section><article><div className="setting-logo razor">R</div><div><h2>Razorpay</h2><p>UPI, cards and payment verification. Add test keys first, make a complete test order, then switch to live keys.</p><span>Needs secure keys</span></div></article><article><div className="setting-logo mail">@</div><div><h2>Order email alerts</h2><p>Sends the admin an immediate paid-order email and gives the customer a confirmation copy.</p><span className={notificationConfigured ? "connected" : ""}>{notificationConfigured ? "Connected" : "Needs email connection"}</span></div></article><article><div className="setting-logo insta">◎</div><div><h2>Instagram</h2><p>Imports recent media into a private review queue. Requires an Instagram professional account and a long-lived access token.</p><span>Needs Meta connection</span></div></article><article><div className="setting-logo whats">◔</div><div><h2>WhatsApp</h2><p>Customer messages open directly to the number printed on your current product label: +91 77159 10151.</p><span className="connected">Connected</span></div></article><article><div className="setting-logo ship">↗</div><div><h2>Shipping tracking</h2><p>Add the courier, AWB number and tracking link to each order. Customers can check progress without creating an account.</p><span className="connected">Ready</span></div></article><div className="security-note"><strong>Security by design</strong><p>The shop never receives card or UPI credentials. Prices are recalculated on the server, stock is reserved before payment, successful payments are signature-verified, admin routes require the private access key, and uploaded files are validated before storage.</p></div></div>}
+            </section></details>
+            <details className="admin-occasional-disclosure"><summary>Homepage text <span>Promotion, collection, story and newsletter</span></summary><div className="storefront-fields"><label className="wide"><span>Promotion text</span><input value={storefrontSettings.promotionText} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionText: event.target.value })} /></label><label><span>Promotion CTA</span><input value={storefrontSettings.promotionCtaLabel} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionCtaLabel: event.target.value })} /></label><label><span>Promotion destination</span><input value={storefrontSettings.promotionCtaHref} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, promotionCtaHref: event.target.value })} placeholder="/shop" /></label><label><span>Hero kicker</span><input value={storefrontSettings.heroKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroKicker: event.target.value })} /></label><label><span>Hero heading</span><input value={storefrontSettings.heroHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroHeading: event.target.value })} /></label><label><span>Hero emphasis</span><input value={storefrontSettings.heroAccent} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroAccent: event.target.value })} /></label><label className="wide"><span>Hero description</span><textarea rows={3} value={storefrontSettings.heroBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, heroBody: event.target.value })} /></label><label><span>Collection kicker</span><input value={storefrontSettings.collectionKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionKicker: event.target.value })} /></label><label className="wide"><span>Collection heading</span><input value={storefrontSettings.collectionHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionHeading: event.target.value })} /></label><label className="wide"><span>Collection description</span><textarea rows={3} value={storefrontSettings.collectionBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, collectionBody: event.target.value })} /></label><label><span>Detail-section kicker</span><input value={storefrontSettings.detailKicker} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailKicker: event.target.value })} /></label><label className="wide"><span>Detail-section heading</span><input value={storefrontSettings.detailHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailHeading: event.target.value })} /></label><label className="wide"><span>Detail-section description</span><textarea rows={3} value={storefrontSettings.detailBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, detailBody: event.target.value })} placeholder="Leave blank to use the selected product description" /></label><label><span>Story heading</span><input value={storefrontSettings.storyHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, storyHeading: event.target.value })} /></label><label className="wide"><span>Story</span><textarea rows={4} value={storefrontSettings.storyBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, storyBody: event.target.value })} /></label><label><span>Newsletter heading</span><input value={storefrontSettings.newsletterHeading} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, newsletterHeading: event.target.value })} /></label><label className="wide"><span>Newsletter description</span><textarea rows={3} value={storefrontSettings.newsletterBody} onChange={(event) => setStorefrontSettings({ ...storefrontSettings, newsletterBody: event.target.value })} /></label></div></details><button className="button button-dark" onClick={saveStorefront} disabled={busy}>{busy ? "Saving…" : "Publish homepage content"}</button></section><div className="admin-integration-heading" id="admin-integration-settings"><h2>Integrations &amp; security</h2><p>Connection guidance and the existing store safeguards.</p></div><article><div className="setting-logo razor">R</div><div><h2>Razorpay</h2><p>UPI, cards and payment verification. Add test keys first, make a complete test order, then switch to live keys.</p><span>Needs secure keys</span></div></article><article><div className="setting-logo mail">@</div><div><h2>Order email alerts</h2><p>Sends the admin an immediate paid-order email and gives the customer a confirmation copy.</p><span className={notificationConfigured ? "connected" : ""}>{notificationConfigured ? "Connected" : "Needs email connection"}</span></div></article><article><div className="setting-logo insta">◎</div><div><h2>Instagram</h2><p>Imports recent media into a private review queue. Requires an Instagram professional account and a long-lived access token.</p><span>Needs Meta connection</span></div></article><article><div className="setting-logo whats">◔</div><div><h2>WhatsApp</h2><p>Customer messages open directly to the number printed on your current product label: +91 77159 10151.</p><span className="connected">Connected</span></div></article><article><div className="setting-logo ship">↗</div><div><h2>Shipping tracking</h2><p>Add the courier, AWB number and tracking link to each order. Customers can check progress without creating an account.</p><span className="connected">Ready</span></div></article><div className="security-note"><strong>Security by design</strong><p>The shop never receives card or UPI credentials. Prices are recalculated on the server, stock is reserved before payment, successful payments are signature-verified, admin routes require the private access key, and uploaded files are validated before storage.</p></div></div>}
       </section>
+      <nav className="admin-mobile-daily" aria-label="Daily admin navigation" inert={adminMenuOpen}>
+        {dailyNav.map((item) => <button key={item.id} type="button" className={tab === item.id ? "active" : ""} aria-current={tab === item.id ? "page" : undefined} onClick={() => navigateAdminTab(item.id)}><DailyNavIcon id={item.id} /><span>{item.label}</span></button>)}
+        <button type="button" className={isMoreSection ? "active" : ""} aria-current={isMoreSection ? "true" : undefined} aria-expanded={adminMenuOpen} aria-controls={adminMenuOpen ? "admin-mobile-menu" : undefined} onClick={() => setAdminMenuOpen(true)}><DailyNavIcon id="more" /><span>More</span></button>
+      </nav>
     </main>
   );
 }
