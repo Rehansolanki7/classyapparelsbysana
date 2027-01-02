@@ -10,12 +10,12 @@
     "build": "npm run db:migrate && NEXT_TEST_WASM_DIR=node_modules/@next/swc-wasm-nodejs next build --webpack",
     "start": "next start",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:migrate": "tsx scripts/migrate-hostinger.ts",
+    "db:migrate": "node --import tsx scripts/migrate-hostinger.ts",
     "test": "npm run test:unit && npm run lint && tsc --noEmit",
     "test:unit": "node --import tsx --test tests/**/*.test.ts"
   },
   "dependencies": {
-    "@next/swc-wasm-nodejs": "16.3.2",
+    "@next/swc-wasm-nodejs": "16.5.2",
     "drizzle-orm": "0.45.2",
     "jose": "^6.0.12",
     "mysql2": "^3.26.5",
@@ -31,7 +31,7 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.3.2",
+    "eslint-config-next": "16.5.2",
     "tailwindcss": "4.2.1",
     "tsx": "^4.20.5",
     "typescript": "5.9.3"

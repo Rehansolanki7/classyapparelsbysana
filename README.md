@@ -65,7 +65,7 @@ For a Node.js deployment:
 1. Use Node.js 22 or newer.
 2. Upload the source without `node_modules` or `.next`.
 3. Configure all required values from `.env.example` in the provider dashboard.
-4. Use `npm install && npm run build` as the build command and `npm start` as the start command.
+4. Use `npm ci && npm run build` as the build command and `npm start` as the start command.
 5. Ensure the configured media directory is writable by the application.
 6. Confirm the admin login, customer login, email delivery, product images, order creation and fulfilment workflow after deployment.
 
@@ -105,3 +105,17 @@ npm audit --omit=dev
 - Keep database and media backups protected and test restores regularly.
 - Use a unique administrator access key of at least 32 characters.
 - Keep production-only integrations and live payment credentials disabled until they have been verified.
+
+
+### Hostinger release checks
+
+Use npm and the committed package-lock.json on Node 22.13+ or Node 24. The
+build uses webpack and the matching Next WebAssembly compiler. Start it with
+`npm start` from the project directory. Keep the permanent UPLOAD_DIR outside
+the build directory. Leave SEED_DEMO_CATALOG unset in production. An empty
+development database can opt into the starter set once with
+`SEED_DEMO_CATALOG=true npm run db:migrate`.
+
+Test on a separate database with sample orders and separate payment keys
+before deploying. The build runs migrations. Back up the intended database
+and permanent uploads before changing the production release.

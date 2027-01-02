@@ -1,11 +1,11 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "../../../../db";
 import { orders } from "../../../../db/schema";
 import { rejectUnlessAdmin } from "../../../../lib/admin-auth";
 import { getAdminOrdersPage } from "../../../../lib/admin-order-data";
 import { parseAdminOrderLimit } from "../../../../lib/admin-order-filters";
 import { sendPaidOrderNotifications } from "../../../../lib/order-notifications";
-import { cancelPendingOrderAndRelease, finalizeCapturedOrder, restoreOrderStockOnce } from "../../../../lib/orders";
+import { cancelPendingOrderAndRelease, completeRefundOnce, finalizeCapturedOrder, recordPendingRefund } from "../../../../lib/orders";
 import { recordEvent } from "../../../../lib/logging";
 import { currentUser } from "../../../../lib/auth";
 
@@ -78,7 +78,7 @@ export async function PATCH(request: Request) {
   if (payload.status === "cancelled" && order.paymentStatus === "captured") {
     return Response.json({ error: "Use the refund action for a paid order so the customer is refunded safely." }, { status: 400 });
   }
-  if (payload.status === "cancelled" && order.status === "pending_payment") {
+  if (payload.status === "cancelled" && (order.status === "pending_payment" || order.status === "payment_failed")) {
     await cancelPendingOrderAndRelease(order.id, false, true);
     return Response.json({ ok: true });
   }
@@ -152,7 +152,6 @@ export async function POST(request: Request) {
     return Response.json({ error: "Only a captured Razorpay payment can be refunded." }, { status: 400 });
   }
   if (order.paymentStatus === "refunded" || order.status === "refunded") {
-    if (payload.restock) await restoreOrderStockOnce(order.id);
     return Response.json({ ok: true, status: "refunded" });
   }
   if (order.paymentStatus !== "captured") return Response.json({ error: "Only a captured Razorpay payment can be refunded." }, { status: 400 });
@@ -165,10 +164,11 @@ export async function POST(request: Request) {
   if (!keyId || !keySecret) return Response.json({ error: "Razorpay is not configured." }, { status: 503 });
 
   const reason = clean(order.refundReason || payload.reason, 300) || "Customer cancellation";
-  await db
+  const refundClaim = await db
     .update(orders)
-    .set({ status: "refund_pending", refundReason: reason, restockRequested: Boolean(payload.restock), updatedAt: sql`CURRENT_TIMESTAMP` })
-    .where(eq(orders.id, order.id));
+    .set({ status: "refund_pending", refundReason: reason, restockRequested: order.status === "refund_pending" ? order.restockRequested : Boolean(payload.restock), updatedAt: sql`CURRENT_TIMESTAMP` })
+    .where(and(eq(orders.id, order.id), eq(orders.status, order.status), eq(orders.paymentStatus, "captured")));
+  if (Number(refundClaim[0]?.affectedRows ?? 0) === 0) return Response.json({ error: "The refund state changed in another session. Refresh the order before retrying." }, { status: 409 });
 
   let response: Response;
   try {
@@ -191,22 +191,11 @@ export async function POST(request: Request) {
 
   const refund = await response.json() as { id?: string; status?: string };
   if (!refund.id) return Response.json({ error: "Razorpay returned an incomplete refund response." }, { status: 502 });
-  const complete = refund.status === "processed";
-  await db.transaction(async (tx) => {
-    await tx
-      .update(orders)
-      .set({
-        status: complete ? "refunded" : "refund_pending",
-        paymentStatus: complete ? "refunded" : "captured",
-        refundId: refund.id,
-        refundReason: reason,
-        updatedAt: sql`CURRENT_TIMESTAMP`,
-      })
-      .where(eq(orders.id, order.id));
-
-  });
-  // A pending Razorpay refund is not final. The signed refund.processed
-  // webhook restores stock once the full refund is confirmed.
-  if (payload.restock && complete) await restoreOrderStockOnce(order.id);
-  return Response.json({ ok: true, status: complete ? "refunded" : "refund_pending" });
+  const outcome = refund.status === "processed"
+    ? (await completeRefundOnce(order.id, refund.id, order.status === "refund_pending" ? order.restockRequested : Boolean(payload.restock)) ? "processed" : "failed")
+    : await recordPendingRefund(order.id, refund.id);
+  if (outcome === "failed") {
+    return Response.json({ error: "Refund state changed. Refresh this order before retrying." }, { status: 409 });
+  }
+  return Response.json({ ok: true, status: outcome === "processed" ? "refunded" : "refund_pending" });
 }

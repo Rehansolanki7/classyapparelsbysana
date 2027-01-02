@@ -46,9 +46,9 @@ export async function POST(request: Request) {
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    return Response.json({ error: "Payment confirmation is pending" }, { status: 202 });
+    return Response.json({ error: "Payment confirmation is pending", orderNumber: order.orderNumber, captured: false }, { status: 202 });
   }
-  if (!paymentResponse.ok) return Response.json({ error: "Payment confirmation is pending" }, { status: 202 });
+  if (!paymentResponse.ok) return Response.json({ error: "Payment confirmation is pending", orderNumber: order.orderNumber, captured: false }, { status: 202 });
   const payment = (await paymentResponse.json()) as { id: string; order_id: string; amount: number; currency: string; status: string };
   if (payment.order_id !== order.razorpayOrderId || payment.amount !== order.totalPaise || payment.currency !== "INR") return Response.json({ error: "Payment details do not match the order" }, { status: 400 });
 

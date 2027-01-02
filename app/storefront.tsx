@@ -10,16 +10,9 @@ import WhatsAppFloat from "./components/whatsapp-float";
 import BrandLogo from "./components/brand-logo";
 import { useOverlayDialog } from "./components/use-overlay-dialog";
 import { WHATSAPP_COMMUNITY_URL, whatsappHref } from "../lib/whatsapp";
+import BagLines from "./components/bag-lines";
+import { addBagQuantity, bagForCatalog, type BagItem, readStoredBag, writeStoredBag, BAG_SAVE_ERROR } from "../lib/bag-storage";
 
-type BagItem = { productId: string; size: string; quantity: number };
-const BAG_KEY = "classy-apparels-bag-v1";
-const BAG_COOKIE = "classy_apparels_bag";
-
-function storedBag(): BagItem[] {
-  const local = window.localStorage.getItem(BAG_KEY);
-  const cookie = document.cookie.split("; ").find((item) => item.startsWith(`${BAG_COOKIE}=`))?.slice(BAG_COOKIE.length + 1);
-  return JSON.parse(local || (cookie ? decodeURIComponent(cookie) : "[]")) as BagItem[];
-}
 
 const sizeRows = [
   ["S", "36", "32", "40"],
@@ -84,6 +77,7 @@ export default function Storefront({ product, products, categories, settings, ac
   const [heroSliderPaused, setHeroSliderPaused] = useState(false);
   const [heroSliderStopped, setHeroSliderStopped] = useState(false);
   const [bag, setBag] = useState<BagItem[]>([]);
+  const [bagSaveError, setBagSaveError] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const [notice, setNotice] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -134,36 +128,15 @@ export default function Storefront({ product, products, categories, settings, ac
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      try {
-        const stored = storedBag();
-        if (Array.isArray(stored)) {
-          setBag(stored.slice(0, 10).flatMap((item) => {
-            const bagProduct = products.find((candidate) => candidate.id === item.productId);
-            const variant = bagProduct?.variants.find((candidate) => candidate.active && candidate.stock > 0 && candidate.size === item.size);
-            if (!bagProduct || !variant) return [];
-            return [{ productId: bagProduct.id, size: variant.size, quantity: Math.max(1, Math.min(5, variant.stock, Math.floor(Number(item.quantity) || 1))) }];
-          }));
-        }
-      } catch {
-        window.localStorage.removeItem(BAG_KEY);
-      }
+      setBag(readStoredBag());
       setHydrated(true);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [products]);
+  }, []);
 
-  useEffect(() => {
-    if (hydrated) window.localStorage.setItem(BAG_KEY, JSON.stringify(bag));
-  }, [bag, hydrated]);
-
-  const bagLines = useMemo(() => bag.flatMap((item, index) => {
-    const bagProduct = products.find((candidate) => candidate.id === item.productId);
-    const variant = bagProduct?.variants.find((candidate) => candidate.size === item.size);
-    return bagProduct && variant ? [{ item, product: bagProduct, variant, index }] : [];
-  }), [bag, products]);
-  const bagCount = bagLines.reduce((sum, line) => sum + line.item.quantity, 0);
-  const bagSubtotal = bagLines.reduce((sum, line) => sum + line.product.price * line.item.quantity, 0);
-  const checkoutHref = `/checkout?cart=${encodeURIComponent(JSON.stringify(bag))}`;
+  const { lines, checkoutItems, bagSubtotal } = useMemo(() => bagForCatalog(bag, products), [bag, products]);
+  const bagCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
+  const checkoutHref = `/checkout?cart=${encodeURIComponent(JSON.stringify(checkoutItems))}`;
   const productMessage = `Hi Sana, I’m interested in the ${product.name}${product.color ? ` in ${product.color}` : ""}${selectedSize ? `, size ${selectedSize}` : ""}. Could you help me with sizing and availability?`;
   const sizeHelpMessage = `Hi Sana, I need help choosing a size for the ${product.name}${selectedSize ? ` in size ${selectedSize}` : ""}.`;
   const newsletterMessage = "Hi Sana, please add me to the Classy Apparels by Sana drop updates.";
@@ -184,11 +157,14 @@ export default function Storefront({ product, products, categories, settings, ac
   const wholesaleMessage = "Hi Sana, I’m interested in placing a wholesale or bulk order. Please share your wholesale prices, minimum order quantity, available styles and delivery details.";
 
   function saveBag(next: BagItem[]) {
-    const serialized = JSON.stringify(next.slice(0, 10));
-    try { window.localStorage.setItem(BAG_KEY, serialized); } catch { /* Cookie backup remains available. */ }
-    // eslint-disable-next-line react-hooks/immutability -- document.cookie is the navigation-safe cart fallback.
-    document.cookie = `${BAG_COOKIE}=${encodeURIComponent(serialized)}; path=/; max-age=2592000; samesite=lax`;
-    return next;
+    if (!writeStoredBag(next)) return false;
+    setBag(next);
+    setBagSaveError("");
+    return true;
+  }
+
+  function changeBag(next: BagItem[]) {
+    if (!saveBag(next)) setBagSaveError(BAG_SAVE_ERROR);
   }
 
   function addToBag() {
@@ -201,24 +177,17 @@ export default function Storefront({ product, products, categories, settings, ac
       setNotice("This piece is currently sold out.");
       return;
     }
-    const index = bag.findIndex((item) => item.productId === product.id && item.size === cartSize);
-    const next = index < 0 ? [...bag, { productId: product.id, size: cartSize, quantity: 1 }] : bag.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: Math.min(item.quantity + 1, selectedStock, 5) } : item);
-    saveBag(next);
-    setBag(next);
-    setNotice("");
+    const result = addBagQuantity(bag, { productId: product.id, size: cartSize, quantity: 1 }, selectedStock);
+    if (!result.added) {
+      setNotice(result.reason === "bag-full" ? "Your bag is full (10 different pieces). Remove a piece before adding another." : "You already have the maximum available quantity of this size in your bag.");
+      return;
+    }
+    if (!saveBag(result.items)) {
+      setNotice(BAG_SAVE_ERROR);
+      return;
+    }
+    setNotice(result.reason === "quantity-limit" ? "You already have the maximum available quantity of this size in your bag." : "");
     setCartOpen(true);
-  }
-
-  function changeQuantity(index: number, quantity: number) {
-    const next = bag.flatMap((item, itemIndex) => {
-      if (itemIndex !== index) return [item];
-      if (quantity <= 0) return [];
-      const bagProduct = products.find((candidate) => candidate.id === item.productId);
-      const stock = bagProduct?.variants.find((variant) => variant.size === item.size)?.stock ?? 1;
-      return [{ ...item, quantity: Math.min(quantity, stock, 5) }];
-    });
-    saveBag(next);
-    setBag(next);
   }
 
   return (
@@ -362,14 +331,15 @@ export default function Storefront({ product, products, categories, settings, ac
       </aside>
 
       <aside ref={cartDialogRef} id="shopping-bag" className={`side-panel cart-panel ${cartOpen ? "open" : ""}`} aria-hidden={!cartOpen} aria-labelledby="bag-title" aria-modal="true" inert={!cartOpen} role="dialog" tabIndex={-1}>
-        <div className="panel-header"><span id="bag-title">Your bag · {bagCount}</span><button className="icon-button" onClick={closeCart} aria-label="Close bag"><Icon name="close" /></button></div>
-        {!bagLines.length ? (
+        <div className="panel-header"><span id="bag-title">Your bag · {bagCount}{bag.length > 0 && !bagCount ? " available" : ""}</span><button className="icon-button" onClick={closeCart} aria-label="Close bag"><Icon name="close" /></button></div>
+        {!bag.length ? (
           <div className="empty-cart"><Icon name="bag" size={34} /><h2>Your bag is waiting</h2><p>Start with the first Sana edit.</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.getElementById("shop")?.scrollIntoView({ behavior: "smooth" }); }}>Explore the drop</button></div>
         ) : (
           <div className="cart-content">
-            <div className="shop-bag-items">{bagLines.map(({ item, product: bagProduct, index }) => <div className="shop-bag-item" key={`${item.productId}-${item.size}`}><img src={bagProduct.images[0]} alt="" loading="lazy" decoding="async" /><div><strong>{bagProduct.name}</strong><span>Size {item.size}</span><small>{money(bagProduct.price * item.quantity)}</small><div className="quantity-control"><button onClick={() => changeQuantity(index, item.quantity - 1)} aria-label="Decrease quantity">−</button><span>{item.quantity}</span><button onClick={() => changeQuantity(index, item.quantity + 1)} aria-label="Increase quantity">+</button></div></div><button className="bag-remove" onClick={() => changeQuantity(index, 0)} aria-label={`Remove ${bagProduct.name}`}>×</button></div>)}</div>
-            <div className="cart-summary"><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></div>
-            <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <Icon name="arrow" size={18} /></a><p className="secure-line"><Icon name="shield" size={16} /> Protected checkout · UPI · Cards</p>
+            {bagSaveError && <p className="quick-add-notice" role="alert">{bagSaveError}</p>}
+            <BagLines lines={lines} onChange={changeBag} image={(product) => <img src={product.images[0]} alt="" loading="lazy" decoding="async" />} />
+            <div className="cart-summary">{bagCount ? <><div><span>Subtotal</span><strong>{money(bagSubtotal)}</strong></div><small>Shipping is calculated from your delivery address at checkout and added before payment.</small></> : <p>Your saved pieces are currently unavailable.</p>}</div>
+            {checkoutItems.length > 0 && <a href={checkoutHref} className="button button-dark checkout-button">Secure checkout <Icon name="arrow" size={18} /></a>}<p className="secure-line"><Icon name="shield" size={16} /> Protected checkout · UPI · Cards</p>
           </div>
         )}
       </aside>

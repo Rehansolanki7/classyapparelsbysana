@@ -1,4 +1,5 @@
-import { eq, sql } from "drizzle-orm";
+import { completeRefundOnce, recordPendingRefund } from "./orders";
+import { eq } from "drizzle-orm";
 import { getDb } from "../db";
 import { orders } from "../db/schema";
 import { errorCode, recordEvent } from "./logging";
@@ -18,18 +19,16 @@ function basicAuthorization(keyId: string, keySecret: string) {
 export async function requestFullRefund(orderId: string, fallbackReason = "Customer cancellation"): Promise<RefundAttempt> {
   const db = getDb();
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-  if (!order || !order.razorpayPaymentId || order.paymentStatus === "refunded" || order.status === "refunded") return "not_eligible";
-  if (order.paymentStatus !== "captured") return "not_eligible";
+  // Capture already quarantined the order before scheduling this task.
+  // Never initiate refunds on shippable orders, or return failed attempts to fulfilment.
+  if (!order?.razorpayPaymentId || order.status !== "refund_pending" || order.paymentStatus !== "captured") return "not_eligible";
+  if (order.refundId) return "pending";
 
   const keyId = process.env.RAZORPAY_KEY_ID?.trim();
   const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
   if (!keyId || !keySecret) return "failed";
 
   const reason = (order.refundReason || fallbackReason).trim().slice(0, 300) || "Customer cancellation";
-  await db
-    .update(orders)
-    .set({ status: "refund_pending", refundReason: reason, updatedAt: sql`CURRENT_TIMESTAMP` })
-    .where(eq(orders.id, order.id));
 
   let response: Response;
   try {
@@ -50,18 +49,10 @@ export async function requestFullRefund(orderId: string, fallbackReason = "Custo
 
   const refund = await response.json() as { id?: string; status?: string };
   if (!refund.id) return "failed";
-  const processed = refund.status === "processed";
-  await db
-    .update(orders)
-    .set({
-      status: processed ? "refunded" : "refund_pending",
-      paymentStatus: processed ? "refunded" : "captured",
-      refundId: refund.id,
-      refundReason: reason,
-      updatedAt: sql`CURRENT_TIMESTAMP`,
-    })
-    .where(eq(orders.id, order.id));
-  return processed ? "processed" : "pending";
+  if (refund.status === "processed") {
+    return await completeRefundOnce(order.id, refund.id) ? "processed" : "failed";
+  }
+  return recordPendingRefund(order.id, refund.id);
 }
 
 /** Best-effort post-response action; any failure remains visibly refundable in Admin. */

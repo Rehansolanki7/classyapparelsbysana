@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getAllProducts } from "../../lib/catalog";
+import { getStorefrontProducts } from "../../lib/catalog";
 import { getManagedCategories } from "../../lib/categories";
 import { getStorefrontSettings } from "../../lib/storefront-settings";
 import ShopClient from "./shop-client";
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 export default async function ShopPage({ searchParams }: { searchParams: Promise<{ q?: string; bag?: string; category?: string; focus?: string }> }) {
   const params = await searchParams;
-  const [catalog, settings, categories] = await Promise.all([getAllProducts(), getStorefrontSettings(), getManagedCategories()]);
+  const [catalog, settings, categories] = await Promise.all([getStorefrontProducts(), getStorefrontSettings(), getManagedCategories()]);
   const products = catalog.filter((product) => product.status === "active");
   return <ShopClient products={products} categories={categories} settings={settings} initialQuery={(params.q ?? "").slice(0, 100)} initialCategorySlug={(params.category ?? "").slice(0, 100)} initialBagOpen={params.bag === "open"} initialFocusSearch={params.focus === "search"} />;
 }

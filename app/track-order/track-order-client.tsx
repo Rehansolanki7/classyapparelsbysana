@@ -5,6 +5,7 @@ import Link from "next/link";
 import { countryName } from "../../lib/locations";
 import { whatsappHref } from "../../lib/whatsapp";
 import { readJsonResponse } from "../../lib/http";
+import { formatPaise } from "../../lib/money";
 import { emailProblem } from "../../lib/form-rules";
 import { cleanOrderNumber, orderNumberProblem } from "../../lib/order-number";
 import BrandLogo from "../components/brand-logo";
@@ -44,7 +45,7 @@ const sideStatuses: Record<string, { title: string; detail: string }> = {
 };
 
 function money(paise: number) {
-  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
+  return formatPaise(paise);
 }
 
 function date(value: string | null) {
