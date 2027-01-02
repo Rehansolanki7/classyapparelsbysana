@@ -2,7 +2,7 @@ import { getImageProps } from "next/image";
 
 const layouts = {
   thumb: "96px",
-  card: "(max-width: 560px) 95vw, (max-width: 900px) 48vw, 32vw",
+  card: "(max-width: 560px) 47vw, (max-width: 900px) 48vw, 32vw",
   detail: "(max-width: 800px) 100vw, 55vw",
 };
 
