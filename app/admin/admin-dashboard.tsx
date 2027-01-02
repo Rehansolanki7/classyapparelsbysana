@@ -12,6 +12,8 @@ import AdminNotificationsPanel from "./admin-notifications-panel";
 import type { StorefrontSettings } from "../../lib/storefront-settings";
 import { SHIPPING_ZONES, type PincodeRule, type ShippingRateCard, type ShippingZone } from "../../lib/shipping-types";
 import { activityLabel, activitySummary, formatActivityTime, matchesActivityDay } from "../../lib/admin-activity";
+import { activePhysicalStock, filterAdminProducts, isLowStockProduct, isMissingWeightProduct, PRODUCT_DISCOVERY_FILTERS, type ProductDiscoveryFilter } from "./admin-catalogue-discovery";
+import "./admin-home-catalogue.css";
 
 type ImportItem = {
   id: number;
@@ -108,7 +110,6 @@ const MAX_IMAGE_EDGE = 2000;
 const MIN_IMAGE_EDGE = 1200;
 const HANDLING_FEE_RUPEES = 50;
 const SIMPLE_SHIPPING_WEIGHT_LIMIT_GRAMS = 5_000;
-const LOW_STOCK_THRESHOLD = 5;
 // The server may already have acted when the reply is lost, so money actions must not invite a blind retry.
 const MONEY_ERROR = "Something went wrong and the result is unknown. Check the order and Razorpay before trying again.";
 
@@ -319,6 +320,9 @@ export default function AdminDashboard({
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [products, setProducts] = useState(initialProducts);
+  const [productSearch, setProductSearch] = useState("");
+  const [productDiscoveryFilter, setProductDiscoveryFilter] = useState<ProductDiscoveryFilter>("all");
+  const [mobileProductDetail, setMobileProductDetail] = useState(false);
   const [categories, setCategories] = useState(initialCategories);
   const [categoryEdits, setCategoryEdits] = useState<Record<string, CategoryEdit>>({});
   const [newCategoryName, setNewCategoryName] = useState("");
@@ -362,11 +366,13 @@ export default function AdminDashboard({
   const closeAdminMenu = useCallback(() => setAdminMenuOpen(false), []);
   const adminMenuDialogRef = useOverlayDialog<HTMLElement>(adminMenuOpen, closeAdminMenu, "[data-admin-menu-close]");
   const pendingImports = imports.filter((item) => item.status === "pending");
-  const totalStock = products.reduce((sum, product) => sum + product.variants.filter((variant) => variant.active).reduce((variantSum, variant) => variantSum + variant.stock, 0), 0);
-  const lowStockProducts = products.filter((product) => product.status === "active").map((product) => ({ product, stock: product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0) })).filter(({ stock }) => stock < LOW_STOCK_THRESHOLD);
+  const totalStock = products.reduce((sum, product) => sum + activePhysicalStock(product), 0);
+  const lowStockProducts = products.filter(isLowStockProduct).map((product) => ({ product, stock: activePhysicalStock(product) }));
   const paidOrderAlerts = orders.filter((order) => isFulfillableOrder(order) && order.status === "paid");
   const notificationCount = lowStockProducts.length + paidOrderAlerts.length;
-  const productsMissingShippingWeight = products.filter((product) => product.status === "active" && product.packedWeightGrams <= 0).length;
+  const productsMissingShippingWeight = products.filter(isMissingWeightProduct).length;
+  const draftProductCount = products.filter((product) => product.status === "draft").length;
+  const visibleProducts = filterAdminProducts(products, productDiscoveryFilter, productSearch);
   const paidOrders = orders.filter(isFulfillableOrder);
   const revenue = paidOrders.reduce((sum, order) => sum + order.totalPaise / 100, 0);
   const selected = useMemo(() => products.find((product) => product.id === selectedId) ?? null, [products, selectedId]);
@@ -464,20 +470,57 @@ export default function AdminDashboard({
   }
 
   function changeTab(nextTab: Tab) {
-    if (nextTab === tab) return true;
+    if (nextTab === tab) {
+      if (nextTab === "products") setMobileProductDetail(false);
+      return true;
+    }
     if (!confirmDiscardChanges()) return false;
+    if (nextTab === "products") setMobileProductDetail(false);
     setTab(nextTab);
     return true;
   }
 
+  function showMobileProductDetail() {
+    setMobileProductDetail(true);
+    if (window.matchMedia("(max-width: 850px)").matches) {
+      window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".catalogue-mobile-back")?.focus());
+    }
+  }
+
+  function backToProductList() {
+    // Returning to the list is presentation-only; keep the current draft,
+    // including unsaved edits, until another guarded selection is accepted.
+    setMobileProductDetail(false);
+    window.requestAnimationFrame(() => {
+      const returnControl = document.querySelector<HTMLButtonElement>('.catalogue-discovery-rows > button[aria-pressed="true"]')
+        ?? document.querySelector<HTMLButtonElement>(".catalogue-discovery-resume");
+      returnControl?.focus();
+    });
+  }
+
   function selectProduct(id: string) {
-    if (id === selectedId && draft) return;
-    if (id !== selectedId && !confirmDiscardChanges()) return;
-    const product = products.find((item) => item.id === id) ?? null;
-    setSelectedId(id);
-    setDraft(product ? structuredClone(product) : null);
-    setProductErrors({});
-    setNotice("");
+    if (busy) return;
+    if (id === selectedId && draft) {
+      showMobileProductDetail();
+      return;
+    }
+    // Use the same guarded selection as the notification and shop-order links,
+    // including the active size and inventory snapshot for the new product.
+    openProduct(id);
+  }
+
+  function showProductQueue(filter: ProductDiscoveryFilter) {
+    if (!changeTab("products")) return;
+    setProductDiscoveryFilter(filter);
+    setProductSearch("");
+  }
+
+  function showOrderQueue(filter: OrderFilter) {
+    if (!changeTab("orders")) return;
+    setOrderFilter(filter);
+    setOrderSearch("");
+    setOrderFrom("");
+    setOrderTo("");
   }
 
   function openProduct(id: string) {
@@ -492,6 +535,7 @@ export default function AdminDashboard({
     setProductErrors({});
     setNotice("");
     setTab("products");
+    showMobileProductDetail();
     return true;
   }
 
@@ -1157,6 +1201,15 @@ export default function AdminDashboard({
     { id: "settings", label: "Site controls" },
   ];
 
+  const homeTasks = [
+    { id: "pack", count: orderFilterCounts.to_pack, label: "To pack", caption: "Paid orders ready to prepare", action: () => showOrderQueue("to_pack") },
+    { id: "packing", count: orderFilterCounts.processing, label: "Packing", caption: "Prepare dispatch and tracking", action: () => showOrderQueue("processing") },
+    { id: "stock", count: lowStockProducts.length, label: "Low stock", caption: "Live products under five units", action: () => showProductQueue("low_stock") },
+    { id: "draft", count: draftProductCount, label: "Product drafts", caption: "Add selling details before publishing", action: () => showProductQueue("draft") },
+    { id: "weight", count: productsMissingShippingWeight, label: "Missing packed weight", caption: "Needed for correct shipping quotes", action: () => showProductQueue("missing_weight") },
+    { id: "instagram", count: pendingImports.length, label: "Instagram review", caption: "Create a draft when ready", action: () => changeTab("instagram") },
+  ];
+
   function changeMobileTab(nextTab: Tab) {
     if (changeTab(nextTab)) closeAdminMenu();
   }
@@ -1174,10 +1227,44 @@ export default function AdminDashboard({
         <header className="admin-topbar"><div><p className="kicker">Sana’s private workspace</p><h1>{nav.find((item) => item.id === tab)?.label}</h1>{hasUnsavedChanges && <span className="admin-unsaved">Unsaved changes</span>}</div><div><AdminNotificationsPanel count={notificationCount} open={notificationsOpen} onOpenChange={setNotificationsOpen} paidOrders={paidOrderAlerts.map((order) => ({ id: order.id, orderNumber: order.orderNumber, customerName: order.customerName, amountLabel: rupees(order.totalPaise / 100) }))} lowStock={lowStockProducts.map(({ product, stock }) => ({ id: product.id, name: product.name, stock }))} onViewPaidOrders={viewPaidOrders} onViewProduct={openProduct} /><button type="button" className="admin-mobile-menu" aria-expanded={adminMenuOpen} aria-controls="admin-mobile-menu" onClick={() => setAdminMenuOpen(true)}><span aria-hidden="true">☰</span> Menu</button><Link className="admin-view-store" href="/" target="_blank">View store ↗</Link>{tab === "products" && <button className="button button-dark" onClick={addProduct} disabled={busy}>+ New product</button>}{tab === "coupons" && <button className="button button-dark" onClick={addCoupon} disabled={busy}>+ New coupon</button>}</div></header>
         {notice && <div className={`admin-notice${Object.keys(productErrors).length ? " error" : ""}`} role={Object.keys(productErrors).length ? "alert" : "status"}>{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
-        {tab === "overview" && <div className="admin-overview">
-          <div className="metric-grid"><article><span>Products</span><strong>{products.length}</strong><small>{products.filter((item) => item.status === "active").length} live</small></article><article><span>Units in stock</span><strong>{totalStock}</strong><small>Across every size</small></article><article><span>Shipping setup</span><strong>{productsMissingShippingWeight}</strong><small>{productsMissingShippingWeight ? "live product(s) need packed weight" : "Every live product is weighted"}</small></article><article><span>Captured revenue</span><strong>{rupees(revenue)}</strong><small>{paidOrders.length} loaded paid orders</small></article></div>
-          <div className="admin-two-col"><article className="admin-card"><div className="admin-card-heading"><div><p className="kicker">Inventory</p><h2>What needs attention</h2></div><button onClick={() => changeTab("products")}>Manage →</button></div>{products.map((product) => { const stock = product.variants.filter((variant) => variant.active).reduce((sum, variant) => sum + variant.stock, 0); return <button type="button" className="attention-row" key={product.id} onClick={() => openProduct(product.id)}><img src={product.images[0]} alt="" loading="lazy" decoding="async" /><div><strong>{product.name}</strong><span>{product.status} · {stock} units</span></div><span className={stock < LOW_STOCK_THRESHOLD ? "low" : "good"}>{stock < LOW_STOCK_THRESHOLD ? "Low stock" : "Healthy"}</span></button>; })}</article>
-          <article className="admin-card"><div className="admin-card-heading"><div><p className="kicker">Workflow</p><h2>Instagram → Store</h2></div></div><div className="workflow-steps"><div className="done"><span>1</span><div><strong>Post on Instagram</strong><small>Keep creating as usual</small></div></div><div><span>2</span><div><strong>Sync to review queue</strong><small>Photos and captions arrive as pending</small></div></div><div><span>3</span><div><strong>Add selling details</strong><small>Set price, sizes and stock, then publish</small></div></div></div><button className="button button-outline" onClick={() => changeTab("instagram")}>Open Instagram queue</button></article></div>
+        {tab === "overview" && <div className="admin-overview admin-home-v1">
+          <div className="admin-home-intro">
+            <div><h2>Today’s work</h2><p>Here’s what needs your attention in the store.</p></div>
+            <button type="button" className="button button-dark" disabled={busy} onClick={addProduct}>+ Add a product</button>
+          </div>
+          <div className="admin-home-metrics">
+            {homeTasks.slice(0, 4).map((task) => <button type="button" className="admin-home-metric" key={task.id} onClick={task.action}>
+              <span>{task.label}</span><strong>{task.count}</strong><small>{task.caption}</small>
+            </button>)}
+          </div>
+          <div className="admin-home-panels">
+            <section className="admin-home-panel" aria-labelledby="admin-home-attention">
+              <div className="admin-home-panel-heading"><div><h3 id="admin-home-attention">Needs your attention</h3><p>Only tasks that need action.</p></div></div>
+              {homeTasks.some((task) => task.count > 0)
+                ? <ul className="admin-home-task-list">{homeTasks.filter((task) => task.count > 0).map((task) => <li key={task.id}><button type="button" onClick={task.action}><span><strong>{task.label}</strong><small>{task.caption}</small></span><span className="admin-home-task-count">{task.count}<span aria-hidden="true"> ›</span></span></button></li>)}</ul>
+                : <p className="admin-home-all-clear">All clear. There are no tasks in these loaded records.</p>}
+            </section>
+            <section className="admin-home-panel" aria-labelledby="admin-home-quick">
+              <div className="admin-home-panel-heading"><div><h3 id="admin-home-quick">Quick actions</h3><p>Your most-used tools.</p></div></div>
+              <div className="admin-home-quick">
+                <button type="button" disabled={busy} onClick={addProduct}>Add a product <span aria-hidden="true">›</span></button>
+                <button type="button" onClick={() => showProductQueue("all")}>Find or edit a product <span aria-hidden="true">›</span></button>
+                <button type="button" onClick={() => showOrderQueue("all_active")}>Find an order <span aria-hidden="true">›</span></button>
+                <button type="button" onClick={() => changeTab("instagram")}>Review Instagram queue <span aria-hidden="true">›</span></button>
+              </div>
+              <p className="admin-home-insta-note">Sync posts to the review queue, add selling details and publish when ready.</p>
+            </section>
+          </div>
+          <section className="admin-home-panel" aria-labelledby="admin-home-summary">
+            <div className="admin-home-panel-heading"><div><h3 id="admin-home-summary">Store at a glance</h3><p>Snapshot of the loaded records, not an all-time sales total.</p></div></div>
+            <dl className="admin-home-summary">
+              <div><dt>Live products / all products</dt><dd>{activeProducts.length} / {products.length}</dd></div>
+              <div><dt>Draft products</dt><dd>{draftProductCount}</dd></div>
+              <div><dt>Units in physical inventory across active sizes</dt><dd>{totalStock}</dd></div>
+              <div><dt>Shipping setup</dt><dd>{productsMissingShippingWeight ? `${productsMissingShippingWeight} live products need packed weight` : "Every live product is weighted"}</dd></div>
+              <div><dt>Captured total for loaded fulfilment orders ({paidOrders.length})</dt><dd>{rupees(revenue)}</dd></div>
+            </dl>
+          </section>
         </div>}
 
         {tab === "activity" && <div className="activity-admin">
@@ -1241,8 +1328,30 @@ export default function AdminDashboard({
           </section>}
         </div>}
 
-        {tab === "products" && <div className="product-admin-layout">
-          <div className="product-list"><div className="product-list-search">Products · {products.length}</div>{products.map((product) => <button key={product.id} type="button" className={selectedId === product.id ? "active" : ""} onClick={() => selectProduct(product.id)}><img src={product.images[0] || "/products/sea-mist-01.webp"} alt="" /><div><strong>{product.name}</strong><span>{rupees(product.price)} · {product.status}</span></div><small>{product.variants.reduce((sum, variant) => sum + variant.stock, 0)}</small></button>)}</div>
+        {tab === "products" && <div className={`product-admin-layout${mobileProductDetail && draft && selected ? " catalogue-detail-visible" : ""}`}>
+          <section className="product-list catalogue-discovery" aria-label="Product discovery">
+            <div className="catalogue-discovery-toolbar">
+              <label htmlFor="admin-product-search">Search products</label>
+              <input type="search" id="admin-product-search" value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="Name or collection" />
+              <div className="catalogue-discovery-filters" role="group" aria-label="Product filters">
+                {PRODUCT_DISCOVERY_FILTERS.map((filter) => <button key={filter.value} type="button" aria-pressed={productDiscoveryFilter === filter.value} onClick={() => setProductDiscoveryFilter(filter.value)}>{filter.label}</button>)}
+              </div>
+              <p role="status">{visibleProducts.length} of {products.length} products</p>
+            </div>
+            <div className="catalogue-discovery-rows">
+              {visibleProducts.map((product) => {
+                const stock = activePhysicalStock(product);
+                const status = product.status === "active" ? isLowStockProduct(product) ? stock === 0 ? "Sold out" : "Low stock" : "Live" : product.status === "draft" ? "Draft" : "Archived";
+                return <button key={product.id} type="button" aria-pressed={selectedId === product.id} disabled={busy} onClick={() => selectProduct(product.id)}>
+                  <img src={product.images[0] || "/products/sea-mist-01.webp"} alt="" loading="lazy" decoding="async" />
+                  <span className="catalogue-discovery-copy"><strong>{product.name}</strong><small>{product.category}</small><small>{rupees(product.price)} · {stock} units</small><span className="catalogue-discovery-status">{status}{isMissingWeightProduct(product) ? " · Weight missing" : ""}</span></span>
+                </button>;
+              })}
+              {!visibleProducts.length && <div className="catalogue-discovery-empty"><p>{products.length ? "No products match. Try another search or filter." : "No products yet. Add your first product to get started."}</p>{products.length > 0 && <button type="button" onClick={() => { setProductSearch(""); setProductDiscoveryFilter("all"); }}>Clear filters</button>}</div>}
+            </div>
+            {selected && !visibleProducts.some((product) => product.id === selectedId) && <div className="catalogue-discovery-selection"><p>Still editing {selected.name}. Select another product to change the editor.</p><button type="button" className="catalogue-discovery-resume" disabled={busy} onClick={() => selectProduct(selected.id)}>Resume editing</button></div>}
+          </section>
+          {draft && selected && <button type="button" className="catalogue-mobile-back" onClick={backToProductList} disabled={busy}>← Back to products</button>}
           {draft && selected && <div className="product-editor">
             <div className="editor-heading"><div><p className="kicker">{draft.source === "instagram" ? "Instagram draft" : "Product details"}</p><h2>{draft.name}</h2></div><span className={`status-pill ${draft.status}`}>{draft.status}</span></div>
             <div className={`editor-photo-manager${productErrors.images ? " field-invalid" : ""}`}>
